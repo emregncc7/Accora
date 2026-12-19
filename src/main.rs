@@ -10,6 +10,7 @@ mod registration;
 mod providers;
 mod reader;
 mod scope;
+mod tasks;
 mod team;
 
 #[cfg(test)]
@@ -43,6 +44,7 @@ fn main() {
             }
             _=>match commands::cli(if args[0]=="--text"{&args[1..]}else{&args}){
                 Ok(v) if args[0]=="--text"=>println!("{}",v["reply"]["text"].as_str().unwrap_or_default().trim()),
+                Ok(Value::String(text))=>println!("{text}"),
                 Ok(v)=>println!("{v}"),
                 Err(message)=>{eprintln!("{}",serde_json::json!({"error":message}));std::process::exit(1)}
             }

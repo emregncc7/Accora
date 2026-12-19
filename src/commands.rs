@@ -28,6 +28,14 @@ pub const HELP:&str="Accora · yerel proje komutları
     --file <yol>              İzinli yazma hedefi, her dosya için tekrarla
     --retry-failed            Yalnız uygulanamayan düzenlemeyi bir kez yeniden dene
     --all yerine her çalışan için --worker <profil> kullanılabilir
+  accora task guide           Yönetici kuralları
+  accora task list | show <no> Görevler, son kapananlar ve proje hafızası
+  accora task new [--criterion <metin>]... --file <yol>... [--model M] [--effort low|medium|high] <başlık> <görev>
+  accora task run <no> <profil>     Görevi profile ver; dosyaları görev kapanana kadar onundur
+  accora task verify <no> <profil>  Farklı profille kanıtlı denetim, geçerse görev kapanır
+  accora task set <no> <durum> [kaldığı yer]  Durum etiketi, task release <no> sahipliği bırakır
+  accora task note [metin]    Kısa proje hafızasını göster veya baştan yaz
+    Görevler ve hafıza Accora veritabanında tutulur, projeye dosya yazılmaz.
   accora report               Son ekip tüketimi
   accora stop-team <id>       Ekip ve bekleyen görevleri durdur
   accora role <rol> <mesaj>   Rolün sabit veya önerilen profili
@@ -70,6 +78,7 @@ pub fn cli(args:&[String])->Result<Value>{
             }
             Ok(json!({"project":project.name,"allow_edits":project.allow_edits,"profiles":list,"roles":project.roles.iter().map(|r|&r.name).collect::<Vec<_>>()}))
         }
+        "task"=>{let project=project.clone();crate::tasks::cli(&mut db,&project,&args[1..])}
         "report" if args.len()==1=>crate::team::report(&db,project.id),
         "stop-team" if args.len()==2=>crate::team::stop(&db,project.id,args[1].parse().map_err(err)?),
         "team"=>{
@@ -246,6 +255,12 @@ pub fn dispatch(action:&str,data:Value)->Result<Value>{
         }
         "team"=>crate::team::run(&mut db,serde_json::from_value(data).map_err(err)?,false),
         "report"=>crate::team::report(&db,id),
+        "tasks"=>{Config::read(&db)?.project(id)?;crate::tasks::list(&db,id)}
+        "note"=>{
+            Config::read(&db)?.project(id)?;
+            crate::tasks::set_note(&db,id,data["text"].as_str().unwrap_or(""))?;
+            crate::tasks::list(&db,id)
+        }
         "stop-team"=>crate::team::stop(&db,data["project"].as_u64().ok_or("Proje seçin.")?,data["id"].as_i64().ok_or("Ekip seçin.")?),
         "run"=>jobs::run(&mut db,serde_json::from_value(data).map_err(err)?,false),
         "stop"=>jobs::cancel(&db,0,id),

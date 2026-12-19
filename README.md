@@ -68,7 +68,7 @@ Under **Profiles → Edit → Profile permissions**, choose read, edit, create a
 
 **Gemini** profiles edit with their own tools when target files are listed. Antigravity rules match exact paths only, so writes are limited to the listed files; without a list the JSON path below is used. If a test command is set, only that command runs, inside the Windows sandbox (`--sandbox`) without network access. Headless mode refuses every other command and write.
 
-**Codex** keeps native writes off. Its Windows sandbox blocks network access and writes outside the project, but it has no path rules against deleting project files or changing dependency manifests, and its command rules do not see commands inside PowerShell.
+**Codex** keeps native writes off unless the project has **Wide authority**. Its Windows sandbox blocks network access and writes outside the project, but it has no path rules against deleting project files or changing dependency manifests, and its command rules do not see commands inside PowerShell.
 
 For Gemini without a target list, Codex and DeepSeek, Accora applies validated changes from read-only provider tools. Up to 24 operations per task, supported UTF-8 source and text files up to 2 MiB each, existing folders only. Existing snippets must match exactly once. Creation cannot overwrite files. No file deletion, hidden paths or links. Inspect changes before running code.
 
@@ -106,6 +106,25 @@ accora.exe stop-team 42
 Read-only by default. With `--edit`, the manager chooses write targets within project and profile grants. New files need creation permission and existing parent folders. `--all` explicitly includes every supported project reader except the manager. `--budget N` splits the remaining budget across each ready group. One step can overshoot. Missing usage stops subsequent budgeted groups. `--full-context` preserves standard provider guidance.
 
 Totals include the manager. Codex cached input is separated. Gemini cache and reasoning can overlap totals. A dash means unavailable. File metrics count observed read-tool text and whole saved files in bytes. Windows job counters cover CPU time, peak committed memory and process I/O including pipes. These figures cannot determine physical disk traffic or billing. With history enabled only the latest team metrics, IDs and states per project persist locally. Prompts, file paths and answers stay out of the saved report.
+
+## Tasks, project memory and checks
+
+For longer work a manager such as Claude Desktop splits the job into tasks. Tasks and project memory are kept in Accora's database; nothing is written into the project folder. `& $accora task guide` prints the manager rules.
+
+- `task new --criterion "Tests pass" --file src/a.js <title> <task>` opens a task with acceptance criteria and the files it may write (1–24 files, 1–12 criteria).
+- `task run <no> <profile>` assigns it. The worker receives the task, its criteria, where the previous worker left off and the project memory. The task's files belong to that profile until the task closes; other profiles cannot write them (`task release <no>` frees them).
+- A worker cannot close its own task. `task verify <no> <profile>` checks it with a different profile, which reads the files and, for Claude and Gemini, may run only the project's test command, `git status` and `git diff`. When every criterion passes with evidence the task becomes `COMPLETED AND VERIFIED` and closes.
+- `task set <no> <state> [left off]` labels progress; `task note [text]` rewrites the short project memory (150 lines at most). The project's **Tasks** tab shows open tasks, recently closed ones and the memory.
+- The newest 200 closed tasks per project are kept. Removing a project removes its tasks and memory.
+
+### Wide authority
+
+**Settings → External manager** has a per-project **Wide authority** switch. Off, the narrow rules above apply. On:
+
+- **Claude** may run any command, install packages and change manifests. Deletion (`Remove-Item`, `del` …), `git commit/push/reset/clean/checkout/restore/rebase`, `wrangler` and `vercel` stay denied by rule. Secrets and `.git` stay closed.
+- **Gemini** may run any command except the same ones; writes stay limited to the listed files. The sandbox is off because installs need the network.
+- **Codex** writes and runs commands with its own tools. Its Windows sandbox confines writes to the project and keeps `.git` read-only, but commands inside PowerShell cannot be filtered: Codex can delete project files. Use it only for projects under version control.
+- Command denials are best effort; a new tool or an indirect route can get around them. Review the git diff.
 
 ## Privacy and local control
 

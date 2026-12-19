@@ -34,6 +34,12 @@ pub(crate) fn database(path: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS team_reports (
             id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER UNIQUE, state TEXT,
             heartbeat INTEGER, report TEXT);
+        CREATE TABLE IF NOT EXISTS tasks (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER NOT NULL, title TEXT NOT NULL,
+            prompt TEXT NOT NULL, criteria TEXT NOT NULL, files TEXT NOT NULL, owner INTEGER NOT NULL,
+            verifier INTEGER NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, state TEXT NOT NULL,
+            progress TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS notes (project INTEGER PRIMARY KEY, text TEXT NOT NULL, updated INTEGER NOT NULL);
     ").map_err(err)?;
     Ok(db)
 }
@@ -104,6 +110,9 @@ pub struct Project {
     // The one command Claude workers may run, set only by the user. Empty means none.
     #[serde(skip_serializing_if="String::is_empty")]
     pub test: String,
+    // Set only by the user: workers may run any command, installs included. Risky commands stay denied.
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    pub wide: bool,
     pub roles: Vec<Role>,
     pub repositories: Vec<String>,
     // An explicit allowlist. Older projects continue to use profile defaults.
@@ -296,6 +305,8 @@ impl Config {
         for p in &old.projects {
             if self.project(p.id).is_err() {
                 tx.execute("DELETE FROM team_reports WHERE project=?1",[p.id]).map_err(err)?;
+                tx.execute("DELETE FROM tasks WHERE project=?1",[p.id]).map_err(err)?;
+                tx.execute("DELETE FROM notes WHERE project=?1",[p.id]).map_err(err)?;
             }
         }
         self.write(&tx)?;

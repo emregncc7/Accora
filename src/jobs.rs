@@ -65,6 +65,12 @@ pub struct Request {
     pub full_context:bool,
     #[serde(skip)]
     pub batch:i64,
+    // Set only by `accora task run|verify`, never by the window.
+    #[serde(skip)]
+    pub task:u64,
+    // An independent check: read-only, but the project's test may run.
+    #[serde(skip)]
+    pub check:bool,
     pub quick:bool,
     pub effort:String,
     pub budget:u64,
@@ -127,7 +133,7 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
             return Err(providers::DEEPSEEK_ONLY.into())
         }
     }
-    let team_effort=req.batch!=0 && matches!(p.provider.as_str(),"Claude"|"Codex") && matches!(req.effort.as_str(),"low"|"medium"|"high");
+    let team_effort=(req.batch!=0 || req.task!=0) && matches!(p.provider.as_str(),"Claude"|"Codex") && matches!(req.effort.as_str(),"low"|"medium"|"high");
     if !req.effort.is_empty() && !team_effort && (p.provider!="Gemini" || !matches!(req.effort.as_str(),"none"|"low"|"medium"|"high"|"xhigh"|"max")) {
         return Err("Geçerli bir Gemini düşünme seviyesi seçin.".into())
     }
@@ -345,6 +351,7 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
         req.check_budget(crate::edits::prompt(p.rights(project),req).len())?;
         Some(root)
     }else{None};
+    if req.edit {crate::tasks::check_owner(&tx,project.id,&req.files,p.id,req.task)?;}
     let native=providers::native(p,project,req);
     let nested:Vec<_>=edit_root.as_ref().map(|root|cfg.projects.iter().filter(|q|q.id!=project.id)
         .filter_map(|q|folder(q.path.as_ref()).ok()).filter(|d|d.starts_with(root)).collect()).unwrap_or_default();

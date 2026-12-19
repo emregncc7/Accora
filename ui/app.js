@@ -662,8 +662,10 @@ function settings(){
         <small>${tr('Claude Desktop gibi yerel uygulamalar izinli klasörlerden komut çalıştırabilir. İzin aynı Windows kullanıcısının diğer işlemlerini de kapsar.','Local apps such as Claude Desktop can run commands from approved folders. Other processes under the same Windows account also receive access.')}</small>
         ${cfg.projects.map(p=>toggle('allow'+p.id,esc(p.name),p.external)+
           toggle('edit'+p.id,tr('Dosya yazma','Write files')+' · '+esc(p.name),p.allow_edits)+
-          `<label class="field">${tr('Test komutu','Test command')} · ${esc(p.name)}<input id="test${p.id}" value="${esc(p.test||'')}" maxlength="160" placeholder="node test.cjs"></label>`+projectGrants(p)).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
+          `<label class="field">${tr('Test komutu','Test command')} · ${esc(p.name)}<input id="test${p.id}" value="${esc(p.test||'')}" maxlength="160" placeholder="node test.cjs"></label>`+
+          toggle('wide'+p.id,tr('Geniş yetki','Wide authority')+' · '+esc(p.name),p.wide)+projectGrants(p)).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
         <small>${tr('Dosya yazma yalnızca izinli profiller ve açık düzenleme görevleri için geçerlidir. Yerel komutlar ayrıca etkinleştirilir. Claude çalışanları dosyaları kendi araçlarıyla düzenler ve yalnızca buradaki test komutunu çalıştırabilir.','Writing requires profile permission and an explicit edit task. Local commands are enabled separately. Claude workers edit files with their own tools and may run only the test command set here.')}</small>
+        <small>${tr('Geniş yetki açık projede çalışanlar paket kurma dahil komut çalıştırabilir. Silme, commit, push ve yayınlama komutları Claude ve Gemini’de reddedilir. Codex komutları süzülemez; yalnız proje klasörüne yazabilir ve .git salt okunur kalır.','With wide authority, workers may run commands, including package installs. Claude and Gemini still refuse deletion, commit, push and publish commands. Codex commands cannot be filtered; Codex can write only inside the project and .git stays read-only.')}</small>
         <button data-action="guide">${tr('Komut örneği','Command example')}</button></section>
       <section class="panel"><h2 class="row">${icon('folder')} ${tr('Yerel veriler','Local data')}</h2>
         ${number('history',tr('Saklanacak görev durumu','Task records to retain'),cfg.history,0,500)}
@@ -730,6 +732,25 @@ const teamState=s=>({
   queued:tr('Sırada','Queued'),finished:tr('Tamamlandı','Finished'),blocked:tr('Atlandı','Skipped'),
   failed:tr('Başarısız','Failed'),interrupted:tr('Kesildi','Interrupted')
 })[s]||'—'
+// Tasks are created and run by the manager through the CLI. The window shows them and edits the memory.
+async function tasksView(q){
+  const data=demo?{active:[],done:[],note:''}:await api('tasks',{id:q.id})
+  if(tab!=='tasks'||pid!==q.id)return
+  const owner=id=>id?esc(profile(id)?.name||'#'+id):'—'
+  const item=t=>`<details class="permissions"><summary><strong>#${t.id}</strong> ${esc(t.title)} · <small>${esc(t.state)} · ${owner(t.owner)}</small></summary>
+    <small>${t.files.map(esc).join(' · ')}</small>
+    <ul>${t.criteria.map(c=>`<li>${c.done?'✓':'○'} ${esc(c.text)}${c.evidence?` <small>— ${esc(c.evidence)}</small>`:''}</li>`).join('')}</ul>
+    ${t.progress?`<pre class="example">${esc(t.progress)}</pre>`:''}</details>`
+  $('page').insertAdjacentHTML('beforeend',`<section class="panel stack">
+    <h2>${tr('Proje hafızası','Project memory')}</h2>
+    <textarea id="task-note" rows="5" maxlength="8000" placeholder="${tr('Hedef, kararlar, sıradaki adım…','Goal, decisions, next step…')}">${esc(data.note)}</textarea>
+    <div class="actions"><button data-action="save-note">${tr('Kaydet','Save')}</button></div>
+    <small>${tr('Görevler ve hafıza Accora veritabanında tutulur, projeye dosya yazılmaz. Görevleri yönetici accora task komutlarıyla açar ve yürütür.','Tasks and memory are kept in Accora’s database, never as files in the project. The manager creates and runs tasks with accora task commands.')}</small>
+  </section><section class="panel stack"><h2>${tr('Açık görevler','Open tasks')} · ${data.active.length}</h2>
+    ${data.active.map(item).join('')||`<small>${tr('Açık görev yok.','No open tasks.')}</small>`}
+  </section><section class="panel stack"><h2>${tr('Son kapananlar','Recently closed')}</h2>
+    ${data.done.map(t=>`<small>#${t.id} ${esc(t.title)}</small>`).join('')||`<small>—</small>`}</section>`)
+}
 function teamView(q){
   const profiles=allowed(q.id).filter(p=>supportsQuota(p)&&permissions(p).read&&state.tools[p.provider])
   const lead=profiles.find(p=>p.id===managerId)||profiles.find(p=>p.provider==='Claude')||profiles[0]
@@ -853,6 +874,7 @@ function workspace(){
       <button data-action="chat" class="${tab==='chat'?'active':''}">Terminal</button>
       <button data-action="batch" class="${tab==='batch'?'active':''}">${tr('Ekip görevi','Team task')}</button>
       <button data-action="team" class="${tab==='team'?'active':''}">${tr('Ekibim','My team')} · ${q.roles.length}</button>
+      <button data-action="tasks" class="${tab==='tasks'?'active':''}">${tr('Görevler','Tasks')}</button>
       <span class="grow"></span><button data-action="reload">${icon('refresh')} ${tr('Yenile','Refresh')}</button>
     </div>`+(tab!=='batch'&&q.roles.length?`<div class="team">${q.roles.map((r,i)=>{
       const a=profile(r.profile||state.suggestions[`${pid}:${r.provider}`])
@@ -861,6 +883,7 @@ function workspace(){
         <small>${r.provider==='Desktop'?tr('Harici','External'):esc(a?.name||tr('Otomatik','Automatic'))}</small></span><i class="dot"></i></button>`
     }).join('')}</div>`:'')+`<div id="runs"></div>`
   if(tab==='batch'){teamView(q);paintRuns();return}
+  if(tab==='tasks'){tasksView(q).catch(notice);return}
   if(tab==='team'){
     $('page').insertAdjacentHTML('beforeend',`<div class="panel stack"><h2>${q.roles.length?tr('Düzenlemek için bir rol seç','Select a role to edit'):tr('Bu projede henüz rol yok','No roles in this project yet')}</h2>
       <p class="muted">${tr('Doğrudan bir hesapla çalışabilir veya istediğin rolleri ekleyebilirsin. Yönetici isteğe bağlıdır.','Use an account directly or add roles. A manager is optional.')}</p><div class="actions"><button data-action="role-form" data-id="-1">${tr('Rol ekle','Add role')}</button><button data-action="chat">${tr('Terminale dön','Back to terminal')}</button></div></div>`)
@@ -1133,6 +1156,7 @@ async function act(action,id){
           p.external=$('allow'+p.id).checked
           p.allow_edits=$('edit'+p.id).checked
           p.test=$('test'+p.id).value.trim()
+          p.wide=$('wide'+p.id).checked
           collectGrants(p)
         })
       })
@@ -1156,7 +1180,13 @@ async function act(action,id){
       if(cfg.profiles.some(p=>p.project===pid))throw Error(tr('Önce bu projeye özel profillerin proje erişimini değiştir.','Change access for profiles restricted to this project first.'))
       await save(c=>c.projects=c.projects.filter(q=>q.id!==pid))
       return go('home')
-    case 'chat':case 'team':case 'batch':tab=action;return render()
+    case 'chat':case 'team':case 'batch':case 'tasks':tab=action;return render()
+    case 'save-note':{
+      const text=$('task-note').value
+      await api('note',{id:pid,text})
+      render()
+      return notice(tr('Proje hafızası kaydedildi.','Project memory saved.'))
+    }
     case 'stop-team':return api('stop-team',{project:pid,id})
     case 'role-form':return roleForm(id)
     case 'save-role':{

@@ -124,7 +124,7 @@ Bu örnek için fonksiyonun yerini bilmen gerekmez. Otomatik kapsamda yönetici 
 - CLI örnekleri: `& $accora edit --file src/app.ts sample-dev 'Başlıktaki yazım hatasını düzelt'` veya `& $accora manage --edit --file src/app.ts sample-lead sample-dev 'Başlıktaki yazım hatasını düzelt'`. Birden çok hedef için `--file` seçeneğini tekrarla. Yönetici yalnız yönlendirir. `profiles` çıktısındaki `access` profil ayarlarını, `can_write` geçerli proje iznini de hesaba katar. Başarıda `changed` yazılan yolları listeler.
 - **Claude** profilleri dosyaları kendi Read, Edit ve (yeni dosya izni varsa) Write araçlarıyla düzenler. İzinler Claude'un kural listesiyle sınırlanır: hedef listesi veya proje klasörü, bağımlılık dosyaları (`package.json`, kilit dosyaları, `Cargo.toml` vb.), gizli dosyalar ve kayıtlı alt projeler hariç. Komut olarak yalnız **Ayarlar → Test komutu** alanına yazdığın tek komutu çalıştırabilir (ör. `node test.cjs`). Kurulum komutları bu alana kabul edilmez. Claude'un Edit aracı eksik dosyayı da oluşturabildiği için yeni dosya izni kapalıyken var olan hedefleri `--file` ile ver. Değişiklikler görev sırasında yazılır. Durdurulan veya bütçeyi aşan görevde yazılmış değişiklikler kalabilir, `changed` listesi bunları gösterir.
 - **Gemini** profilleri hedef listesi verildiğinde dosyaları kendi araçlarıyla düzenler. Antigravity kuralları yalnız tam yol eşleştirdiği için yazma izni listedeki dosyalarla sınırlıdır; liste yoksa aşağıdaki JSON yolu kullanılır. Test komutu varsa yalnız o komut çalışır ve Windows kafesinde (`--sandbox`) ağsız çalışır. Diğer komutlar ve yazmalar başsız modda reddedilir.
-- **Codex** için doğrudan yazma kapalı kalır. Codex’in Windows kafesi ağı ve proje dışına yazmayı engeller, ama proje içinde dosya silmeyi ve bağımlılık dosyalarını değiştirmeyi engelleyen yol kuralı yoktur. Komut kuralları da PowerShell içindeki komutu görmez.
+- **Codex** için doğrudan yazma, projede **Geniş yetki** açık değilse kapalı kalır. Codex’in Windows kafesi ağı ve proje dışına yazmayı engeller, ama proje içinde dosya silmeyi ve bağımlılık dosyalarını değiştirmeyi engelleyen yol kuralı yoktur. Komut kuralları da PowerShell içindeki komutu görmez.
 - Gemini (liste yoksa), Codex ve DeepSeek için Accora, sağlayıcıya kabuk veya doğrudan yazma aracı vermeden modelin ürettiği değişiklikleri uygular. Yalnız var olan klasörlerde desteklenen UTF-8 metin ve kod dosyaları, görev başına en çok 24 işlem ve dosya başına 2 MiB. Silme, üzerine yeni dosya oluşturma, gizli yollar ve bağlantılar desteklenmez. Eski metin tam bir kez eşleşmeli. Dosya izinleri kodun güvenliğini garanti etmez. Derlemeden önce farkı incele.
 - Codex proje görevlerinde Accora ile gelen [yerel MCP aracı](https://developers.openai.com/codex/mcp/) dosya okur, klasör listeler ve metin arar. Her istekte profil iznini kontrol eder, ayrı kayıtlı alt projeleri atlar ve çıktı miktarını sınırlar. Ağ bağlantı noktası açmaz, ayrı kurulum gerektirmez. Büyük klasörlerde arama eksik kalabilir. Gerekirse daha dar bir klasör seç. Her araç çağrısı ek giriş ve önbellek tüketimi oluşturabilir.
 
@@ -168,6 +168,25 @@ Varsayılan erişim salt okunurdur. **Dosyalara uygula** açıkken yönetici her
 Rapor yönetici dahil bildirilen toplamları kullanır. Codex önbelleği girişten ayrılır. Gemini önbelleği ve düşünme tokenları toplamla örtüşebilir. Eksik ölçümler çizgiyle gösterilir. Araçların döndürdüğü dosya metni ve kaydedilen tam dosya boyutu bayt cinsindendir. Windows işlem grubu ölçümleri CPU süresini, en yüksek ayrılmış bellek miktarını ve borular dahil giriş/çıkışı gösterir. Fiziksel disk trafiği veya abonelik ücreti bu değerlerden hesaplanamaz.
 
 Yerel geçmiş açıksa proje başına yalnızca son ekip raporunun sayaçları, kimlikleri ve durumları saklanır. Görevler, yollar ve yanıtlar yalnızca ilk sonuçta bulunur. Sağlayıcıların kendi kayıt ayarları ayrıdır.
+
+## Görevler, proje hafızası ve denetim
+
+Uzun işlerde yönetici (ör. Claude Desktop) işi görevlere böler. Görevler ve proje hafızası Accora’nın veritabanında tutulur; proje klasörüne tek bir dosya bile yazılmaz. `& $accora task guide` yönetici kurallarını gösterir.
+
+- `task new --criterion "Testler geçer" --file src/a.js <başlık> <görev>` görevi kabul kriterleri ve yazacağı dosyalarla açar. Her görev 1–24 dosya ve 1–12 kriter alır.
+- `task run <no> <profil>` görevi o profile verir. Çalışan görev metnini, kriterleri, önceki çalışanın bıraktığı yeri ve proje hafızasını alır. Görevin dosyaları görev kapanana kadar bu profilindir; başka profil o dosyalara yazamaz (`task release <no>` sahipliği bırakır).
+- Çalışan kendi işini “bitti ve doğrulandı” diye kapatamaz. `task verify <no> <profil>` farklı bir profille denetler. Denetçi dosyaları okur; Claude ve Gemini denetçileri ayrıca yalnız projenin test komutunu, `git status` ve `git diff` komutlarını çalıştırabilir. Her kriter kanıtla geçerse görev `COMPLETED AND VERIFIED` olur ve kapanır.
+- `task set <no> <durum> [kaldığı yer]` durumu etiketler, `task note [metin]` kısa proje hafızasını (en çok 150 satır) baştan yazar. Projenin **Görevler** sekmesi açık görevleri, son kapananları ve hafızayı gösterir.
+- Kapanan görevlerden proje başına son 200’ü saklanır. Proje silinince görevleri ve hafızası da silinir.
+
+### Geniş yetki
+
+**Ayarlar → Harici yönetici** altında proje başına **Geniş yetki** açılabilir. Kapalıyken yukarıdaki dar kurallar geçerlidir. Açıkken:
+
+- **Claude** her komutu çalıştırabilir, paket kurabilir ve bağımlılık dosyalarını değiştirebilir. Silme (`Remove-Item`, `del` vb.), `git commit/push/reset/clean/checkout/restore/rebase`, `wrangler` ve `vercel` komutları kural listesiyle reddedilir. Gizli dosyalar ve `.git` klasörü kapalı kalır.
+- **Gemini** aynı komut yasaklarıyla her komutu çalıştırabilir; dosya yazımı yine listedeki dosyalarla sınırlıdır. Kurulum için ağ gerektiğinden kafes kullanılmaz.
+- **Codex** kendi araçlarıyla yazar ve komut çalıştırır. Windows kafesi yazmayı proje klasörüyle sınırlar ve `.git` salt okunur kalır, ama PowerShell içindeki komutlar süzülemez: Codex proje içinde dosya silebilir. Bu ayarı yalnız sürüm kontrolündeki projelerde aç.
+- Komut yasakları en iyi çabadır; yeni bir araç veya dolaylı bir yol bunları aşabilir. Değişiklikleri git farkından incele.
 
 ## Kaynaklar ve veriler
 

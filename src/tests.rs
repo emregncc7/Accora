@@ -149,18 +149,39 @@ fn claude_edits_natively_within_named_rules() {
     req.files.clear();
     assert!(native(&c.profiles[0],&q,&req));
 
-    let (tools,rules)=claude_rules(false,&["src/a.js".into()],"node test.cjs",&["sub".into()]);
+    let (tools,rules)=claude_rules(false,&["src/a.js".into()],"node test.cjs",&["sub".into()],false);
     assert_eq!(tools,"Read,Glob,Grep,Edit,PowerShell");
-    let has=|k:&str,r:&str|rules[k].as_array().unwrap().contains(&json!(r));
-    assert!(has("allow","Edit(./src/a.js)") && has("allow","PowerShell(node test.cjs)"));
-    assert!(!has("allow","Edit(./**)") && !rules["allow"].to_string().contains("Write"));
-    for rule in ["Read(./.env*)","Edit(./package.json)","Edit(./**/Cargo.toml)","Edit(./sub/**)","Write(./**/*.key)"] {
-        assert!(has("deny",rule),"{rule}");
+    let has=|rules:&Value,k:&str,r:&str|rules[k].as_array().unwrap().contains(&json!(r));
+    assert!(has(&rules,"allow","Edit(./src/a.js)") && has(&rules,"allow","PowerShell(node test.cjs)"));
+    assert!(!has(&rules,"allow","Edit(./**)") && !rules["allow"].to_string().contains("Write"));
+    for rule in ["Read(./.env*)","Edit(./package.json)","Edit(./**/Cargo.toml)","Edit(./sub/**)","Write(./**/*.key)","Edit(./.git/**)"] {
+        assert!(has(&rules,"deny",rule),"{rule}");
     }
-    let (tools,rules)=claude_rules(true,&[],"",&[]);
+    let (tools,rules)=claude_rules(true,&[],"",&[],false);
     assert_eq!(tools,"Read,Glob,Grep,Edit,Write");
     assert!(rules["allow"].as_array().unwrap().contains(&json!("Write(./**)")));
     assert!(!rules["allow"].to_string().contains("PowerShell"));
+
+    // Wide authority: any command but risky ones; installs may change manifests; secrets stay closed.
+    let (tools,rules)=claude_rules(false,&["src/a.js".into()],"",&[],true);
+    assert_eq!(tools,"Read,Glob,Grep,Edit,PowerShell");
+    assert!(has(&rules,"allow","PowerShell") && !has(&rules,"deny","Edit(./package.json)"));
+    for rule in ["PowerShell(Remove-Item *)","PowerShell(git push *)","PowerShell(git commit)","Read(./.env*)","Write(./.git/**)"] {
+        assert!(has(&rules,"deny",rule),"{rule}");
+    }
+    let check=crate::providers::checker_rules("Claude","node test.cjs");
+    assert!(has(&check,"allow","PowerShell(node test.cjs)") && has(&check,"allow","PowerShell(git status)"));
+    assert!(has(&check,"deny","Edit") && has(&check,"deny","Write") && has(&check,"deny","Read(./**/.env*)"));
+    let check=crate::providers::checker_rules("Gemini","");
+    assert_eq!(check["permissions"]["allow"],json!(["command(git status)","command(git diff)"]));
+    assert!(check["permissions"]["deny"].as_array().unwrap().contains(&json!("write_file(*)")));
+    let mut wide=q.clone();
+    wide.wide=true;
+    assert!(native(&c.profiles[1],&wide,&Request{edit:true,..Default::default()})==c.profiles[1].rights(&wide).edit);
+    let mut reply=Reply::default();
+    reply.parse(&json!({"type":"item.completed","item":{"type":"file_change","status":"completed","changes":[{"path":"C:\\p\\x.js","kind":"update"}]}}));
+    reply.parse(&json!({"type":"item.completed","item":{"type":"file_change","status":"failed","changes":[{"path":"C:\\p\\y.js"}]}}));
+    assert_eq!(reply.written,vec!["C:\\p\\x.js".to_string()]);
 
     for (cmd,ok) in [("","yes"),("node test.cjs","yes"),("cargo test --offline","yes"),("npm install x",""),
                      ("npx vitest",""),("node a.js; curl x",""),("node a.js && x",""),("node $(x)","")] {
@@ -191,11 +212,15 @@ fn gemini_edits_only_listed_paths() {
     req.files=vec!["src/a).js".into()];
     assert!(!native(&c.profiles[0],&q,&req), "Parentheses could end a rule early");
 
-    let rules=gemini_rules(std::path::Path::new("C:\\Work\\app"),&["src/a.js".into()],"node test.cjs");
+    let rules=gemini_rules(std::path::Path::new("C:\\Work\\app"),&["src/a.js".into()],"node test.cjs",false);
     let allow=rules["permissions"]["allow"].as_array().unwrap();
     assert_eq!(allow,&vec![json!("write_file(/Work/app/src/a.js)"),json!("command(node test.cjs)")]);
     assert!(rules["permissions"]["deny"].as_array().unwrap().contains(&json!("unsandboxed(*)")));
     assert_eq!(rules["allowNonWorkspaceAccess"],false);
+    let rules=gemini_rules(std::path::Path::new("C:\\Work\\app"),&["src/a.js".into()],"node test.cjs",true);
+    assert_eq!(rules["permissions"]["allow"][1],"command(*)");
+    let risky=rules["permissions"]["deny"].as_array().unwrap().last().unwrap().as_str().unwrap().to_string();
+    assert!(risky.starts_with(r"command(regex:(?i).*\b(Remove-Item|") && risky.contains(r"git\s+push"));
 
     let mut reply=Reply::default();
     let step=|state:&str,tool:&str,path:&str|json!({"event":"step_update","step_update":{"state":state,"step_type":"tool",
@@ -208,6 +233,11 @@ fn gemini_edits_only_listed_paths() {
     reply.parse(&json!({"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command"}],"usage":{}}}));
     assert_eq!(reply.written,vec!["C:\\p\\a.js".to_string()]);
     assert_eq!(reply.text,"Reddedilen işlem: command");
+    let mut reply=Reply::default();
+    reply.parse(&json!({"event":"step_update","step_update":{"state":"ERROR","step_type":"tool","tool_name":"run_command",
+        "tool_info":{"parameters":{"CommandLine":"git diff"},"error":{"message":"permission check failed for command"}}}}));
+    reply.parse(&json!({"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command"}],"usage":{}}}));
+    assert_eq!(reply.text,"Reddedilen işlem: run_command git diff");
 }
 
 #[test]
