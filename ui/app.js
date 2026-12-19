@@ -115,7 +115,7 @@ function localizedError(error){
     'Bütçe aşıldı. Dosyalara yazılmadı.':'Budget exceeded. No files were written.',
     'DeepSeek API yanıt vermedi. Anahtarı, bakiyeyi ve bağlantıyı kontrol edin.':'DeepSeek API request failed. Check the key, balance and connection.',
     'DeepSeek API anahtarını bu oturum için bağlayın.':'Connect a DeepSeek API key for this session.',
-    'DeepSeek yalnızca doğrudan metin sorularını destekler.':'Select DeepSeek directly for text-only questions.',
+    'DeepSeek yalnızca doğrudan metin sorularını ve dosya listeli düzenlemeleri destekler.':'DeepSeek supports direct text questions and edits to listed files only.',
     'Her profil için benzersiz bir ad seçin.':'Choose a unique profile name.',
     'Profil adı veya sağlayıcı geçersiz.':'Invalid profile name or provider.',
     'Bu klasör zaten kayıtlı.':'This folder is already registered.',
@@ -461,7 +461,7 @@ function availability(brand){
   return tr('Hesabını ve varsa ekibini sağlayıcı penceresinde seç. Giriş tamamlanınca Accora bu profilin kotasını bir kez sorgular.','Select your account and team in the provider window. Once you sign in, Accora checks this profile’s quota once.')
 }
 const permissions=p=>p?.access||{read:true,edit:false,create:false,terminal:false}
-const canWrite=(p,q)=>p && p.provider!=='DeepSeek' && q?.allow_edits && permissions(p).read && (permissions(p).edit||permissions(p).create)
+const canWrite=(p,q)=>p && q?.allow_edits && permissions(p).read && (permissions(p).edit||permissions(p).create)
 function profileForm(p={}){
   const editing=!!p.id
   let brand=p.provider||'Codex'
@@ -505,9 +505,10 @@ function profileForm(p={}){
   function select(value){
     if(value!==brand){
       $('fast').checked=false
-      for(const k of rights)$('access-'+k).checked=k==='read'
+      // DeepSeek reads nothing unless the user turns it on: listed files go to a paid API.
+      for(const k of rights)$('access-'+k).checked=k==='read'&&value!=='DeepSeek'
     }
-    $('access-panel').hidden=value==='DeepSeek'
+    $('access-terminal').closest('.field').hidden=value==='DeepSeek'
     syncAccess()
     brand=value
     $('speed').hidden=!['Codex','Claude'].includes(brand)
@@ -533,7 +534,7 @@ function profileForm(p={}){
   for(const key of ['save-profile','login']){
     $(key).onclick=()=>guard($(key),async()=>{
       const data={...p,name:$('name').value.trim(),provider:brand,project:+$('scope').value,
-        access:Object.fromEntries(rights.map(k=>[k,brand!=='DeepSeek'&&$('access-'+k).checked])),
+        access:Object.fromEntries(rights.map(k=>[k,!(brand==='DeepSeek'&&k==='terminal')&&$('access-'+k).checked])),
         favorite:$('star').checked,automatic:!$('auto').disabled&&$('auto').checked,fast:!$('speed').hidden&&$('fast').checked}
       await save(c=>{
         if(editing) c.profiles[c.profiles.findIndex(a=>a.id===p.id)]=data
@@ -660,8 +661,9 @@ function settings(){
         ${toggle('external',tr('Yerel komutlara izin ver','Allow local commands'),cfg.external)}
         <small>${tr('Claude Desktop gibi yerel uygulamalar izinli klasörlerden komut çalıştırabilir. İzin aynı Windows kullanıcısının diğer işlemlerini de kapsar.','Local apps such as Claude Desktop can run commands from approved folders. Other processes under the same Windows account also receive access.')}</small>
         ${cfg.projects.map(p=>toggle('allow'+p.id,esc(p.name),p.external)+
-          toggle('edit'+p.id,tr('Dosya yazma','Write files')+' · '+esc(p.name),p.allow_edits)+projectGrants(p)).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
-        <small>${tr('Dosya yazma yalnızca izinli profiller ve açık düzenleme görevleri için geçerlidir. Yerel komutlar ayrıca etkinleştirilir.','Writing requires profile permission and an explicit edit task. Local commands are enabled separately.')}</small>
+          toggle('edit'+p.id,tr('Dosya yazma','Write files')+' · '+esc(p.name),p.allow_edits)+
+          `<label class="field">${tr('Test komutu','Test command')} · ${esc(p.name)}<input id="test${p.id}" value="${esc(p.test||'')}" maxlength="160" placeholder="node test.cjs"></label>`+projectGrants(p)).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
+        <small>${tr('Dosya yazma yalnızca izinli profiller ve açık düzenleme görevleri için geçerlidir. Yerel komutlar ayrıca etkinleştirilir. Claude çalışanları dosyaları kendi araçlarıyla düzenler ve yalnızca buradaki test komutunu çalıştırabilir.','Writing requires profile permission and an explicit edit task. Local commands are enabled separately. Claude workers edit files with their own tools and may run only the test command set here.')}</small>
         <button data-action="guide">${tr('Komut örneği','Command example')}</button></section>
       <section class="panel"><h2 class="row">${icon('folder')} ${tr('Yerel veriler','Local data')}</h2>
         ${number('history',tr('Saklanacak görev durumu','Task records to retain'),cfg.history,0,500)}
@@ -976,7 +978,10 @@ async function poll(){
   }catch(e){notice(e)}finally{polling=false}
 }
 async function send(confirmed=false,edit=false,files=[]){
-  const {p,key,role,chosen,quick,manager,focus,scope}=context(), prompt=$('prompt').value.trim()
+  const {p,key,role,chosen,manager,focus,scope}=context(), prompt=$('prompt').value.trim()
+  const deep=p?.provider==='DeepSeek'
+  // DeepSeek questions are always isolated; its file edits are not.
+  const quick=context().quick&&!(deep&&edit)
   if(!p||!prompt||chats.get(key)?.busy)return
   if(scope==='manual' && !focus.length)throw Error(tr('Manuel inceleme için kod seçin.','Select code for a manual review.'))
   if(!$('budget').reportValidity())return
@@ -989,10 +994,12 @@ async function send(confirmed=false,edit=false,files=[]){
       const ops=[a.edit&&tr('Mevcut dosyaları düzenle','Edit existing files'),a.create&&tr('Yeni dosya oluştur','Create files')].filter(Boolean)
       modal(tr('Dosyalara uygula','Apply to files'),`<p>${esc(project().name)} · ${esc(p.name)}</p><p>${ops.join(' · ')}</p>
         <small>${tr('Tek görev. Sohbet geçmişi gönderilmez.','One task. Chat history is excluded.')}</small>
-        <label class="stack">${tr('Yazılabilecek dosyalar · satır başına bir yol. Boşsa proje kapsamı geçerli.','Writable files · one path per line. Leave empty for project scope.')}
-          <textarea id="write-files" rows="2" spellcheck="false" placeholder="src/main.ts"></textarea></label>
-        <button class="primary" id="approve-write">${tr('Dosyalara uygula','Apply to files')}</button>`)
+        ${deep?`<small>${tr('DeepSeek · Ücretli API','DeepSeek · Paid API')} · ${tr('Listelenen dosyaların tam metni API’ye gönderilir. API kullanımı ücretlidir.','The full text of the listed files is sent to the API. API charges apply.')}</small>`:''}
+        <label class="stack">${deep?tr('Gönderilecek ve yazılabilecek dosyalar · satır başına bir yol','Files to send and write · one path per line'):tr('Yazılabilecek dosyalar · satır başına bir yol. Boşsa proje kapsamı geçerli.','Writable files · one path per line. Leave empty for project scope.')}
+          <textarea id="write-files" rows="2" spellcheck="false" placeholder="src/main.ts" ${deep?'required':''}></textarea></label>
+        <button class="primary" id="approve-write">${deep?tr('Ücretli isteği gönder','Send paid request'):tr('Dosyalara uygula','Apply to files')}</button>`)
       $('approve-write').onclick=()=>{
+        if(!$('write-files').reportValidity())return
         const paths=$('write-files').value.split(/\r?\n/).map(v=>v.trim().replaceAll('\\','/')).filter(Boolean)
         dialogs.close()
         if(context().key===key&&$('prompt').value.trim()===prompt)send(true,true,paths).catch(notice)
@@ -1125,6 +1132,7 @@ async function act(action,id){
         c.projects.forEach(p=>{
           p.external=$('allow'+p.id).checked
           p.allow_edits=$('edit'+p.id).checked
+          p.test=$('test'+p.id).value.trim()
           collectGrants(p)
         })
       })

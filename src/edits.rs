@@ -5,8 +5,12 @@ use std::{fs::{File,OpenOptions}, io::{Read,Seek,Write},
     os::windows::{fs::{MetadataExt,OpenOptionsExt},io::AsRawHandle}, path::{Path,PathBuf}};
 
 pub fn prompt(access:Access, request:&crate::jobs::Request)->String {
+    prompt_with(access,request,"You have read-only tools. Inspect only relevant files.")
+}
+
+pub fn prompt_with(access:Access, request:&crate::jobs::Request, source:&str)->String {
     let scope=if request.files.is_empty(){String::new()}else{format!("Only write these paths: {:?}. ",request.files)};
-    format!(r#"Accora applies your changes. You have read-only tools. Inspect only relevant files. Never run commands. Output just a JSON array, no Markdown. Existing file edits allowed: {}. New files allowed: {}. Use {{"path":"src/a.ts","old":"exact unique snippet","new":"replacement"}} for edits. For creation omit old and send complete content in new. Paths relative to project root, existing folders, UTF-8 source/text only, no hidden files, secrets, dependencies or deletions. Max 24 operations. Return [] if unable.
+    format!(r#"Accora applies your changes. {source} Never run commands. Output just a JSON array, no Markdown. Existing file edits allowed: {}. New files allowed: {}. Use {{"path":"src/a.ts","old":"exact unique snippet","new":"replacement"}} for edits. For creation omit old and send complete content in new. Paths relative to project root, existing folders, UTF-8 source/text only, no hidden files, secrets, dependencies or deletions. Max 24 operations. Return [] if unable.
 {scope}Task:
 {}"#,access.edit,access.create,request.prompt)
 }
@@ -86,6 +90,25 @@ pub(crate) fn root_guard(root:&Path)->Result<File>{
     let meta=guard.metadata().map_err(err)?;
     if !meta.is_dir() || meta.file_attributes() & REPARSE!=0 {return Err(INVALID.into())}
     Ok(guard)
+}
+
+// For a provider without tools: the listed files as text, checked like any write target.
+pub fn listed_sources(root:&Path, files:&[String], nested:&[PathBuf], limit:usize)->Result<String> {
+    let mut text=String::new();
+    for name in files {
+        let path=checked_path(root,name,&mut vec![root_guard(root)?],Purpose::Edit)?;
+        if in_nested_project(&path,nested) {return Err("Dosya görev kapsamının dışında.".into())}
+        if !path.try_exists().map_err(err)? {
+            text.push_str(&format!("\n--- {name} (missing)\n"));
+            continue
+        }
+        let mut body=String::new();
+        open_source(&path,false)?.read_to_string(&mut body).map_err(|_|INVALID)?;
+        if body.contains('\0') {return Err(INVALID.into())}
+        text.push_str(&format!("\n--- {name}\n{body}\n"));
+        if text.len()>limit {return Err("Seçili dosyalar bu görev için çok büyük.".into())}
+    }
+    Ok(text)
 }
 
 pub(crate) fn in_nested_project(path:&Path,nested:&[PathBuf])->bool {

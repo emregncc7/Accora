@@ -20,6 +20,8 @@ pub const HELP:&str="Accora · yerel proje komutları
     --focus src/a.py:run,2-8 Seçili kodla araçsız inceleme (run veya manage --project)
   accora --text quick <profil> <mesaj> Yalnızca yanıtı döndür (run, role, ask, manage için de geçerli)
   accora edit <profil> <mesaj> İzinli proje ve profille düzenleme (Claude, Gemini, Codex)
+    Claude ve Gemini kendi araçlarıyla yazar, yalnız projenin test komutunu çalıştırabilir.
+    Gemini için hedefleri her zaman, Claude için yeni dosya izni kapalıysa --file ile verin.
   accora manage --edit <Claude> <profil> <mesaj> Yönetici yönlendirir, yalnız çalışan yazar
   accora team [--edit] [--budget N] [--full-context] --all <yönetici> <mesaj>
     --auto                    Yönetici uygun adaylardan en küçük ekibi seçer

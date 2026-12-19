@@ -123,8 +123,8 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
     if !p.in_project(project){return Err("Profil bu projeye kapalı.".into())}
     if p.provider=="DeepSeek" {
         if !crate::deepseek::connected(id) {return Err("DeepSeek API anahtarını bu oturum için bağlayın.".into())}
-        if !req.quick || req.manager!=0 || req.edit || !req.focus.is_empty() || !req.session.is_empty() || !req.role.is_empty() {
-            return Err("DeepSeek yalnızca doğrudan metin sorularını destekler.".into())
+        if req.quick==req.edit || (req.edit && req.files.is_empty()) || req.manager!=0 || !req.focus.is_empty() || !req.session.is_empty() || !req.role.is_empty() {
+            return Err(providers::DEEPSEEK_ONLY.into())
         }
     }
     let team_effort=req.batch!=0 && matches!(p.provider.as_str(),"Claude"|"Codex") && matches!(req.effort.as_str(),"low"|"medium"|"high");
@@ -345,6 +345,17 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
         req.check_budget(crate::edits::prompt(p.rights(project),req).len())?;
         Some(root)
     }else{None};
+    let native=providers::native(p,project,req);
+    let nested:Vec<_>=edit_root.as_ref().map(|root|cfg.projects.iter().filter(|q|q.id!=project.id)
+        .filter_map(|q|folder(q.path.as_ref()).ok()).filter(|d|d.starts_with(root)).collect()).unwrap_or_default();
+    if let Some(root)=edit_root.as_ref().filter(|_|native) {
+        for file in &req.files {
+            let path=crate::edits::checked_path(root,file,&mut Vec::new(),crate::edits::Purpose::Edit)?;
+            if crate::edits::in_nested_project(&path,&nested) {return Err("Dosya görev kapsamının dışında.".into())}
+            // Native write tools can create a missing target. Without create rights, targets must exist.
+            if !p.rights(project).create {crate::edits::open_source(&path,false)?;}
+        }
+    }
     if let Some(task)=worker {
         if p.provider!="Claude" {return Err("Hafif yönetici olarak bir Claude profili seçin.".into())}
         // Preflight before spending on the manager. Recheck on actual handoff.
@@ -359,7 +370,7 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
     tx.commit().map_err(err)?;
     let mut stopped=false;
     let mut beat=now();
-    let result=providers::ask(p,project,&model,req,external,||{
+    let result=providers::ask(p,project,&model,req,external,&nested,||{
         let state:String=db.query_row("SELECT state FROM runs WHERE id=?1",[id],|r|r.get(0)).map_err(err)?;
         if state!="running" || crate::team::check(db,req.batch).is_err(){stopped=true;return Err("Görev durduruldu.".into())}
         if now().saturating_sub(beat)>=8 {
@@ -392,6 +403,18 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
     let mut changed=Vec::new();
     let result=result.and_then(|mut reply|{
         if reply.failed {return Err(format!("{} yanıt vermedi. Oturumu ve kotayı kontrol edin.",p.provider))}
+        if native {
+            // The worker has already written within its rules. Report what it wrote; the summary stays.
+            changed=reply.written.iter().map(|f|{
+                let path=std::path::Path::new(f);
+                path.strip_prefix(&project.path).unwrap_or(path).to_string_lossy().replace('\\',"/")
+            }).collect();
+            if req.batch!=0 {
+                let size:u64=reply.written.iter().filter_map(|f|std::fs::metadata(f).ok()).map(|m|m.len()).sum();
+                stats["written_bytes"]=json!(size);stats["written_files"]=json!(changed.len());
+            }
+            return Ok(reply)
+        }
         if let Some(root)=edit_root.filter(|_|!stopped && !limited) {
             let current=latest.profile(p.id)?;
             let target=latest.project(project.id)?;

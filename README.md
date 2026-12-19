@@ -41,7 +41,7 @@ Accora does not install tools. Put the executables you choose to use on PATH and
 | Codex | `codex.exe` | Profiles, quota checks, review and opt-in editing |
 | Claude | Claude Code CLI, `claude.exe` | Profiles, quota checks, review, opt-in editing and optional manager |
 | Gemini | Antigravity CLI, `agy.exe` | One shared local Google session, quota checks, review and opt-in editing |
-| DeepSeek | Windows `curl.exe` | Optional paid API, session-only key, balance and direct text questions |
+| DeepSeek | Windows `curl.exe` | Optional paid API, session-only key, balance, direct text questions and edits to listed files |
 | Git | `git.exe` | Optional for cloning |
 
 Refresh quotas after sign-in. Automatic selection needs both recent quota measurements. A pinned role keeps its account. Fast mode may increase usage. Token counters cover managed calls with reported usage. They exclude independent terminals and external applications. A step can exceed the token budget before usage is reported.
@@ -50,7 +50,7 @@ Refresh quotas after sign-in. Automatic selection needs both recent quota measur
 
 Green means measured within 15 minutes, yellow means outdated, red means a full quota or a failed check, and gray means missing data. The overview shows **used** percentages. Open a profile to see the remaining percentage too. The countdown runs locally. Other apps can spend quota between checks. Before a managed task, Accora checks stale profiles involved in that task. Automatic roles stop checking as soon as an eligible account is found.
 
-For DeepSeek, save a profile and enter a [DeepSeek API key](https://platform.deepseek.com/) in its details. Connecting checks the balance. Disconnect or exit to forget the key. The free chat app does not cover [API charges](https://api-docs.deepseek.com/quick_start/pricing/). Select the profile directly, then approve each paid message. Only the current text is sent. No files, history, automatic roles or external CLI delegation. The default is `deepseek-flash`, with `deepseek-v4-pro` optional and a 1,024-token output cap. Live DeepSeek requests have not been tested with a funded account.
+For DeepSeek, save a profile and enter a [DeepSeek API key](https://platform.deepseek.com/) in its details. Connecting checks the balance. Disconnect or exit to forget the key. The free chat app does not cover [API charges](https://api-docs.deepseek.com/quick_start/pricing/). Select the profile directly, then approve each paid message. A question sends only the current text. No history, automatic roles or external CLI delegation. With read and write access in the profile permissions, **Apply to files** takes a list of target files: only their full text (up to 256 KiB) is sent, the reply goes through Accora's JSON change checks, and edit replies are capped at 8,192 tokens. The default is `deepseek-flash`, with `deepseek-v4-pro` optional and a 1,024-token output cap for questions. Live DeepSeek requests have not been tested with a funded account.
 
 ## Example review
 
@@ -64,7 +64,13 @@ Under **Profiles → Edit → Profile permissions**, choose read, edit, create a
 
 **Send** and `run` stay read-only. Select a specific Claude, Gemini or Codex profile and choose **Apply to files** for a single task. List allowed paths to limit writes, or leave blank for project scope. This list does not restrict reads. From the CLI use `accora.exe edit --file src/app.ts sample-dev "Fix the heading"` or `accora.exe manage --edit --file src/app.ts sample-lead sample-dev "Fix the heading"`. Repeat `--file` for multiple targets. Only the worker proposes edits. The result lists written paths under `changed`.
 
-Accora applies validated changes from read-only provider tools. Up to 24 operations per task, supported UTF-8 source and text files up to 2 MiB each, existing folders only. Existing snippets must match exactly once. Creation cannot overwrite files. No file deletion, hidden paths or links. Inspect changes before running code.
+**Claude** profiles edit with their own Read, Edit and (with create rights) Write tools, limited by Claude permission rules: the target list or project folder, excluding dependency manifests, secret files and registered nested projects. The only command they may run is the one set in **Settings → Test command**; install commands are rejected there. Claude's Edit tool can create a missing file, so without create rights pass existing targets with `--file`. Changes are written during the task; a stopped or over-budget task can leave written changes, listed in `changed`.
+
+**Gemini** profiles edit with their own tools when target files are listed. Antigravity rules match exact paths only, so writes are limited to the listed files; without a list the JSON path below is used. If a test command is set, only that command runs, inside the Windows sandbox (`--sandbox`) without network access. Headless mode refuses every other command and write.
+
+**Codex** keeps native writes off. Its Windows sandbox blocks network access and writes outside the project, but it has no path rules against deleting project files or changing dependency manifests, and its command rules do not see commands inside PowerShell.
+
+For Gemini without a target list, Codex and DeepSeek, Accora applies validated changes from read-only provider tools. Up to 24 operations per task, supported UTF-8 source and text files up to 2 MiB each, existing folders only. Existing snippets must match exactly once. Creation cannot overwrite files. No file deletion, hidden paths or links. Inspect changes before running code.
 
 Codex project tasks use a read-only [stdio MCP](https://developers.openai.com/codex/mcp/) reader bundled in Accora. `read_file`, `list_files` and `find_text` work under the selected project. The reader checks profile access on each call, skips nested Accora projects and limits output. It opens no network port and needs no separate installation. Search results can be partial in large directories. Narrow the path when needed. Each tool call may add model input and cached tokens.
 

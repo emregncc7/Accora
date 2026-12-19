@@ -101,6 +101,9 @@ pub struct Project {
     pub path: String,
     pub external: bool,
     pub allow_edits: bool,
+    // The one command Claude workers may run, set only by the user. Empty means none.
+    #[serde(skip_serializing_if="String::is_empty")]
+    pub test: String,
     pub roles: Vec<Role>,
     pub repositories: Vec<String>,
     // An explicit allowlist. Older projects continue to use profile defaults.
@@ -143,6 +146,14 @@ pub fn same(a: &str, b: &str) -> bool {
 
 fn label(name: &str) -> bool {
     !name.trim().is_empty() && name.len() <= 96 && !name.chars().any(char::is_control)
+}
+
+// One plain command line, matched exactly by the provider's permission rule.
+pub fn test_command(cmd: &str) -> bool {
+    cmd.is_empty() || (cmd.len()<=160 && cmd.trim()==cmd
+        && cmd.chars().all(|c| c.is_alphanumeric() || " ._-/\\:=@+,".contains(c))
+        && !cmd.split(' ').any(|w| matches!(w.to_lowercase().as_str(),
+            "install"|"i"|"add"|"ci"|"uninstall"|"remove"|"update"|"upgrade"|"publish"|"exec"|"dlx"|"npx")))
 }
 
 pub fn folder(path: &Path) -> Result<PathBuf> {
@@ -194,7 +205,8 @@ impl Config {
         }
         for (i,p) in self.profiles.iter().enumerate() {
             let a=p.access;
-            if (!a.read || p.provider=="DeepSeek") && (a.edit || a.create || a.terminal) {
+            // DeepSeek has no local tool, so it never gets a terminal.
+            if (!a.read && (a.edit || a.create || a.terminal)) || (p.provider=="DeepSeek" && a.terminal) {
                 return Err("Dosya erişim izinlerini kontrol edin.".into())
             }
             if !label(&p.name) || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"DeepSeek") {
@@ -211,6 +223,9 @@ impl Config {
         for (i,p) in self.projects.iter().enumerate() {
             if !label(&p.name) || self.projects[..i].iter().any(|q| same(&q.name,&p.name) || same(&q.path,&p.path) || q.id==p.id) {
                 return Err("Proje adını ve klasörünü kontrol edin.".into());
+            }
+            if !test_command(&p.test) {
+                return Err("Test komutu tek, basit bir komut olmalı.".into());
             }
             for (j,r) in p.roles.iter().enumerate() {
                 if !label(&r.name) || p.roles[..j].iter().any(|a|same(&a.name,&r.name)) {
@@ -319,7 +334,7 @@ impl Profile {
     pub fn can_write(&self,project:&Project)->bool {
         let a=self.rights(project);
         project.allow_edits && a.read && (a.edit || a.create)
-            && matches!(self.provider.as_str(),"Claude"|"Gemini"|"Codex")
+            && matches!(self.provider.as_str(),"Claude"|"Gemini"|"Codex"|"DeepSeek")
     }
     pub fn permits(&self, project:u64)->bool { self.project==0 || self.project==project }
 

@@ -1,4 +1,4 @@
-//! Session-only DeepSeek credentials. Only balances and plain text can be requested.
+//! Session-only DeepSeek credentials. Only balances, plain text and edits to listed files can be requested.
 use crate::{data::*,providers::{system,Reply,HIDDEN}};
 use serde_json::{json,Value};
 use std::{collections::BTreeMap,io::{Read,Write},os::windows::process::CommandExt,
@@ -103,10 +103,12 @@ fn response(v:&Value)->Result<Reply>{
     Ok(r)
 }
 
-pub fn ask(id:u64,model:&str,req:&crate::jobs::Request,check:impl FnMut()->Result<()>)->Result<Reply>{
+// Text answers stay short. File edits need room for complete JSON changes.
+pub fn ask(id:u64,model:&str,prompt:&str,budget:u64,edit:bool,check:impl FnMut()->Result<()>)->Result<Reply>{
     let model=match model {""=>"deepseek-flash","deepseek-flash"|"deepseek-v4-pro"=>model,_=>return Err("Geçersiz model kimliği.".into())};
-    let cap=if req.budget==0{1024}else{req.budget.saturating_sub(req.prompt.len() as u64).clamp(1,1024)};
-    let body=json!({"model":model,"messages":[{"role":"user","content":req.prompt}],
+    let limit=if edit{8192}else{1024};
+    let cap=if budget==0{limit}else{budget.saturating_sub(prompt.len() as u64).clamp(1,limit)};
+    let body=json!({"model":model,"messages":[{"role":"user","content":prompt}],
         "thinking":{"type":"disabled"},"max_tokens":cap,"stream":false});
     response(&request(&key(id)?,Some(&body),check)?)
 }

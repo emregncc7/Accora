@@ -65,6 +65,39 @@ fn deepseek_requires_explicit_session() {
 }
 
 #[test]
+fn deepseek_edits_only_listed_files_offline() {
+    use std::fs;
+    let mut db=memory();
+    let mut c=Config::default();
+    c.profiles.push(Profile{name:"deep".into(),provider:"DeepSeek".into(),access:Access{read:true,edit:true,..Default::default()},..Default::default()});
+    let mut saved=c.clone().save(&mut db).unwrap();
+    saved.profiles[0].access.terminal=true;
+    assert!(saved.clone().save(&mut db).is_err(), "DeepSeek has no local terminal");
+
+    let root=env::temp_dir().join(format!("accora-deep-{}",std::process::id()));
+    fs::create_dir_all(root.join("src")).unwrap();
+    let root=root.canonicalize().unwrap();
+    fs::write(root.join("src/a.js"),"module.exports = 1;\n").unwrap();
+    fs::write(root.join(".env"),"SECRET=1\n").unwrap();
+    let text=crate::edits::listed_sources(&root,&["src/a.js".into(),"src/new.js".into()],&[],4096).unwrap();
+    assert!(text.contains("--- src/a.js\nmodule.exports = 1;") && text.contains("--- src/new.js (missing)"));
+    for bad in [".env","../x.js","package.json"] {
+        assert!(crate::edits::listed_sources(&root,&[bad.into()],&[],4096).is_err(),"{bad}");
+    }
+    assert!(crate::edits::listed_sources(&root,&["src/a.js".into()],&[root.join("src")],4096).is_err());
+    assert!(crate::edits::listed_sources(&root,&["src/a.js".into()],&[],8).is_err(), "Size is capped before sending");
+    fs::remove_dir_all(&root).unwrap();
+
+    let mut p=saved.profiles[0].clone();
+    p.access.terminal=false;
+    let q=Project{id:9,path:env::current_dir().unwrap().display().to_string(),allow_edits:true,..Default::default()};
+    assert!(p.can_write(&q));
+    for req in [Request{edit:true,..Default::default()},Request{edit:true,quick:true,files:vec!["a.js".into()],..Default::default()}] {
+        assert!(crate::providers::ask(&p,&q,"",&req,false,&[],||Ok(())).is_err_and(|e|e==crate::providers::DEEPSEEK_ONLY));
+    }
+}
+
+#[test]
 fn tools_are_restricted_before_launch() {
     use std::process::Command;
     let mut cmd=Command::new("codex");
@@ -88,7 +121,7 @@ fn tools_are_restricted_before_launch() {
     for (quick,external) in [(false,false),(false,true),(true,false),(true,true)] {
         let mut cmd=Command::new("claude");
         crate::providers::restrict_tools(&mut cmd,"Claude",false,quick).unwrap();
-        crate::providers::claude_task(&mut cmd,quick,external,"");
+        crate::providers::claude_task(&mut cmd,quick,external,"","Read,Glob,Grep");
         let args:Vec<_>=cmd.get_args().map(|v|v.to_str().unwrap()).collect();
         for flag in ["--restricted","--strict-mcp-config","--disable-slash-commands","dontAsk"]{
             assert!(args.contains(&flag));
@@ -98,6 +131,83 @@ fn tools_are_restricted_before_launch() {
         assert_eq!(args.contains(&"--no-session-persistence"),quick||external);
         assert_eq!(args.contains(&"--system-prompt"),quick);
     }
+}
+
+#[test]
+fn claude_edits_natively_within_named_rules() {
+    use crate::providers::{claude_rules,native};
+    let mut c=config();
+    let q=c.projects[0].clone();
+    c.profiles[0].provider="Claude".into();
+    c.profiles[0].access=Access{read:true,edit:true,..Default::default()};
+    let mut req=Request{edit:true,..Default::default()};
+    assert!(!native(&c.profiles[0],&q,&req), "Edit could create files without a target list");
+    req.files=vec!["src/a.js".into()];
+    assert!(native(&c.profiles[0],&q,&req));
+    assert!(!native(&c.profiles[1],&q,&req), "Codex keeps the checked patch path");
+    c.profiles[0].access.create=true;
+    req.files.clear();
+    assert!(native(&c.profiles[0],&q,&req));
+
+    let (tools,rules)=claude_rules(false,&["src/a.js".into()],"node test.cjs",&["sub".into()]);
+    assert_eq!(tools,"Read,Glob,Grep,Edit,PowerShell");
+    let has=|k:&str,r:&str|rules[k].as_array().unwrap().contains(&json!(r));
+    assert!(has("allow","Edit(./src/a.js)") && has("allow","PowerShell(node test.cjs)"));
+    assert!(!has("allow","Edit(./**)") && !rules["allow"].to_string().contains("Write"));
+    for rule in ["Read(./.env*)","Edit(./package.json)","Edit(./**/Cargo.toml)","Edit(./sub/**)","Write(./**/*.key)"] {
+        assert!(has("deny",rule),"{rule}");
+    }
+    let (tools,rules)=claude_rules(true,&[],"",&[]);
+    assert_eq!(tools,"Read,Glob,Grep,Edit,Write");
+    assert!(rules["allow"].as_array().unwrap().contains(&json!("Write(./**)")));
+    assert!(!rules["allow"].to_string().contains("PowerShell"));
+
+    for (cmd,ok) in [("","yes"),("node test.cjs","yes"),("cargo test --offline","yes"),("npm install x",""),
+                     ("npx vitest",""),("node a.js; curl x",""),("node a.js && x",""),("node $(x)","")] {
+        assert_eq!(test_command(cmd),!ok.is_empty(),"{cmd}");
+    }
+
+    let mut reply=Reply::default();
+    reply.parse(&json!({"type":"assistant","message":{"content":[
+        {"type":"tool_use","name":"Edit","id":"e1","input":{"file_path":"C:\\p\\a.js"}},
+        {"type":"tool_use","name":"Write","id":"w1","input":{"file_path":"C:\\p\\b.js"}}]}}));
+    reply.parse(&json!({"type":"user","message":{"content":[
+        {"type":"tool_result","tool_use_id":"e1","content":"updated"},
+        {"type":"tool_result","tool_use_id":"w1","is_error":true,"content":"denied"}]}}));
+    assert_eq!(reply.written,vec!["C:\\p\\a.js".to_string()]);
+}
+
+#[test]
+fn gemini_edits_only_listed_paths() {
+    use crate::providers::{gemini_rules,native};
+    let mut c=config();
+    let q=c.projects[0].clone();
+    c.profiles[0].provider="Gemini".into();
+    c.profiles[0].access=Access{read:true,edit:true,create:true,..Default::default()};
+    let mut req=Request{edit:true,..Default::default()};
+    assert!(!native(&c.profiles[0],&q,&req), "Gemini rules cannot cover a whole project");
+    req.files=vec!["src/a.js".into()];
+    assert!(native(&c.profiles[0],&q,&req));
+    req.files=vec!["src/a).js".into()];
+    assert!(!native(&c.profiles[0],&q,&req), "Parentheses could end a rule early");
+
+    let rules=gemini_rules(std::path::Path::new("C:\\Work\\app"),&["src/a.js".into()],"node test.cjs");
+    let allow=rules["permissions"]["allow"].as_array().unwrap();
+    assert_eq!(allow,&vec![json!("write_file(/Work/app/src/a.js)"),json!("command(node test.cjs)")]);
+    assert!(rules["permissions"]["deny"].as_array().unwrap().contains(&json!("unsandboxed(*)")));
+    assert_eq!(rules["allowNonWorkspaceAccess"],false);
+
+    let mut reply=Reply::default();
+    let step=|state:&str,tool:&str,path:&str|json!({"event":"step_update","step_update":{"state":state,"step_type":"tool",
+        "tool_name":tool,"tool_info":{"name":tool,"parameters":{"Path":path}}}});
+    reply.parse(&step("DONE","read_file","C:\\p\\r.js"));
+    reply.parse(&step("DONE","edit_file","C:\\p\\a.js"));
+    reply.parse(&step("ERROR","write_file","C:\\p\\c.js"));
+    reply.parse(&json!({"event":"step_update","step_update":{"state":"DONE","step_type":"tool","tool_name":"write_file",
+        "tool_info":{"parameters":{"Path":"C:\\p\\d.js"},"error":{"type":"TOOL_ERROR"}}}}));
+    reply.parse(&json!({"event":"result","result":{"status":"SUCCESS","response":"","denied_actions":[{"action":"command"}],"usage":{}}}));
+    assert_eq!(reply.written,vec!["C:\\p\\a.js".to_string()]);
+    assert_eq!(reply.text,"Reddedilen işlem: command");
 }
 
 #[test]
@@ -376,7 +486,7 @@ fn delegated_context_is_stateless_and_keeps_tools(){
     req.quick=true;
     assert!(!req.compact(true));
     let mut cmd=std::process::Command::new("claude");
-    crate::providers::claude_task(&mut cmd,false,true,"test");
+    crate::providers::claude_task(&mut cmd,false,true,"test","Read,Glob,Grep");
     let args:Vec<_>=cmd.get_args().map(|arg|arg.to_str().unwrap()).collect();
     for pair in [["--system-prompt","test"],["--tools","Read,Glob,Grep"],["--permission-mode","dontAsk"]] {
         assert!(args.windows(2).any(|w|w==pair));
