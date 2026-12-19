@@ -1,0 +1,140 @@
+<p align="center">
+  <a href="README.md">English</a> &nbsp; · &nbsp; <strong>Türkçe</strong> &nbsp; · &nbsp; <a href="README.de.md">Deutsch</a> &nbsp; · &nbsp; <a href="README.es.md">Español</a> &nbsp; · &nbsp; <a href="README.fr.md">Français</a>
+</p>
+
+![Accora](docs/accora.svg)
+
+<h1 align="center">Accora</h1>
+<p align="center"><strong>Her proje için kullanacağın yapay zekâ hesabını seç.</strong></p>
+
+Kişisel hesabını ve ekip hesaplarını aynı bilgisayarda yönet. Bir projeyi belirli bir hesaba bağlayabilir, kota durumuna göre otomatik seçim yapabilir veya kod incelemesinde bir Claude profilini yönetici olarak kullanabilirsin.
+
+[İlk kullanım](#ilk-kullanım) · [Sağlayıcılar](#sağlayıcılar) · [Claude Desktop](#claude-desktop-ile-çalışma) · [Gizlilik](#kaynaklar-ve-veriler) · [Derleme](#geliştirme) · [Lisans](LICENSE)
+
+## İlk kullanım
+
+GitHub’daki **Releases** bölümünden `accora-0.1.0-windows-x64.zip` ile `SHA256SUMS.txt` dosyalarını indir. Aşağıdaki PowerShell çıktısını güvenilir bir kaynaktan aldığın doğrulama listesindeki Windows satırıyla karşılaştır.
+
+```powershell
+Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
+```
+
+Windows x64 ve Microsoft Edge WebView2 Runtime gerekir. Windows arşivini açıp uygulamayı çalıştır. Uygulama imzalanmamıştır. Dağıtımda hesap bilgisi yoktur. Aynı Windows kullanıcısı altında açarsan daha önce kaydettiğin yerel ayarlar görünür.
+
+1. `accora.exe` dosyasını aç. **12 profillik önizleme** ile örnek hesapları inceleyebilirsin. Bu modda kayıt ve sağlayıcı çağrıları kapalıdır.
+2. Önizlemeden çık. **Profil ekle** ile sağlayıcıyı seç ve örneğin `sample-dev` adını ver. **Kaydet** yalnızca kaydı oluşturur. **Kaydet ve oturum aç** sağlayıcının kendi giriş aracını açar. Sunulan ekip ve çalışma alanlarını sağlayıcı belirler.
+3. **Projeler → +** üzerinden bir klasör seç. Mevcut klasör yerinde kullanılır. Boş klasör seçeneği yeni bir alt klasör oluşturur. Git seçeneği HTTPS üzerinden tek dalın son sürümünü indirir.
+4. **Genel Bakış** içinde `sample-dev` satırını aç, projeyi seç ve **Projeyi aç** düğmesine bas. Proje içindeki sohbet salt okunur çalışır. **Ayrı terminal** etkileşimli sağlayıcı aracını açar.
+5. İstersen **Rol ekle** ile yönetici, geliştirici veya başka bir rol tanımla. Rolün sağlayıcısı, model kimliği ve hesabı değiştirilebilir. Sabit hesap doluysa başka hesaba geçilmez.
+
+## Sağlayıcılar
+
+| Sağlayıcı | Bu sürümdeki işlev |
+| --- | --- |
+| Codex | Ayrı profil klasörleri, giriş, elle kota yenileme, sohbet, terminal ve izinli yerel düzenleme |
+| Claude Code | Ayrı profil klasörleri, giriş, kota sorgusu, salt okunur sohbet ve terminal. Kota bilgisi CLI sürümüne ve planın sunduğu verilere bağlıdır |
+| Claude Desktop | Komut çalıştırabilen yerel oturumdan harici yönetim. Claude Code kurulumu bu kullanım için gerekli değildir |
+| Gemini | Antigravity CLI ile tek yerel Google hesabı, kota sorgusu, otomatik seçim ve salt okunur sohbet |
+| DeepSeek | Profil ve rol kaydı. Canlı sağlayıcı bağlantısı henüz yok |
+
+Araç varlığı oturum durumunu göstermez. Accora mevcut hesapları içe aktarmaz, eksik araçları kurmaz ve sağlayıcılar arasında mesaj taşımaz. Sağlayıcı sürümleri arasındaki farklılıklar giriş, kota okuma ve oturum sürdürme işlevlerini etkileyebilir.
+
+## Birden fazla hesabın kotası
+
+Her Claude hesabını ayrı bir profil olarak ekle. Sağlayıcı penceresinde doğru hesap ve ekibi seç. Accora her CLI sürecine o profile ait `CLAUDE_CONFIG_DIR` ya da `CODEX_HOME` dizinini verir. Claude Desktop’ta açık hesabı değiştirmene gerek yok. Aynı üyeliği iki kez eklemek yeni bir kota oluşturmaz.
+
+**Kaydet ve oturum aç** ile giriş başarıyla tamamlanınca bir sorgu yapılır. **Kaydet** tek başına yalnızca yerel kayıt oluşturur. **Kotaları yenile** filtrelerden bağımsız olarak tüm Codex, Claude ve Gemini profillerini sırayla sorgular. Tek bir profil için satıra tıklayıp ilgili kota düğmesini kullan. Dairesel ok yalnızca yerel veriyi yeniler.
+
+Gemini için Google hesabıyla giriş yapılmış [Antigravity CLI](https://antigravity.google/docs/cli/commands/usage/) 1.5.22 veya üstü gerekir. Accora `agy usage --json` çıktısında Gemini grubunun kalan payını kullanılan yüzdeye çevirir. İki kota da güncelse ve korunan pay yeterliyse profil otomatik seçime katılabilir. Google oturumu yerel Antigravity CLI ile ortaktır. Başka yerde hesap değiştirirsen kotayı yenile. Accora'nın başlattığı `agy` süreçlerinde otomatik güncelleme kapalıdır. Görevler plan modunda başlar, komut çalıştırma, MCP, dosya yazma ve web araçları engellenir.
+
+Codex için `account/rateLimits/read`, Claude Code için deneysel `get_usage` kontrol isteği kullanılır. Accora model mesajı göndermez ve oturum anahtarlarını okumaz. Claude sorgusunda araçlar kapalıdır. Telemetri ve hata raporlama ayrı ayrı kapatılır. Kuruluş ağ politikası sorguyu engelliyorsa değerler eksik kalabilir.
+
+**Sorgu** sütunu yerel saati gösterir. Kırmızı ünlem üzerine gelerek nedeni görebilirsin. Başarısız sorguda önceki başarılı ölçüm varsa korunur ve profil otomatik seçimden çıkar. Yeni bir girişte eski üyeliğin oranları kullanılmaz. `—` bilinmeyen bir değerdir. **%0 · Başlamadı** ise sağlayıcının açıkça sıfır kullanım ve henüz belirlenmemiş sıfırlama zamanı bildirdiğini gösterir.
+
+## Claude Desktop ile çalışma
+
+**Ayarlar → Harici yönetici** altında yerel komutlara ve ilgili projeye ayrı ayrı izin ver. Kaydet. Claude Desktop’ta aynı proje klasörünü aç. **Komut örneği** gerçek EXE yolunu gösterir. Accora penceresi kapalıyken de PowerShell üzerinden şu komutlar çalışabilir.
+
+```powershell
+$accora = (Resolve-Path .\accora.exe).Path  # Uygulama klasöründe çalıştır, sonra proje klasörüne geç
+& $accora profiles
+& $accora usage
+& $accora refresh 'Example reviewer'
+& $accora quick 'Example lead' 'Yalnızca ACCORA_OK yaz.'
+& $accora --text ask 'Example reviewer' '17 × 23' | Out-String
+& $accora --text quick 'Example reviewer' 'Bu cümleyi İngilizceye çevir.' | Out-String
+& $accora run sample-dev 'Tarih ayrıştırıcısını incele ve bulguları bildir.'
+& $accora role 'Geliştirici' 'Testlerde eksik senaryoları bul.'
+& $accora status
+```
+
+Komutlar JSON döndürür. Mesaj yerine `-` verilirse standart girdiden okunur. Çalışan görevi durdurmak için `stop` komutuna `status` çıktısındaki görev numarasını ver. Tek seferlik dış Codex çağrıları geçici oturum kullanır.
+
+**Hızlı soru** ve `ask` Claude ve Gemini profillerinde iki tam sayının toplama, çıkarma, çarpma ve kalansız bölme işlemini yerelde çözer. Diğer sorular tek seferlik bir model isteğine dönüşür. Doğrudan model yanıtı istiyorsan `quick` kullan. Hızlı sorular önceki sohbeti sürdürmez. Gemini için Accora profilinin içinde ilk kullanımda tek bir kısa ajan tanımı oluşturulur. Proje klasörüne yazılmaz. Sağlayıcının kendi oturum kayıtları olabilir. Normal dosya incelemesi için `run` kullan.
+
+**Ayarlar → Görünüm** altında Türkçe, İngilizce, Almanca, İspanyolca veya Fransızca arayüzü seçip kaydet. ASCII kedi animasyonunu aynı yerden kapatabilirsin. Pencere veya kedi görünmediğinde hareket durur. Sistem hareket azaltma tercihi önceliklidir.
+
+**Terminal → Proje** menüsünde ana klasörün hemen altındaki Git depolarını otomatik aramaya ayrı ayrı dahil edebilirsin. Seçim yalnızca aday dosyaların bulunmasını etkiler. Harici komut, dosya düzenleme veya hesap izinleri değişmez.
+
+## Büyük projelerde kod incelemesi
+
+> Tarih ayrıştırıcısının 29 Şubat’ı nasıl işlediğini incele. Dosyaları değiştirmeden eksik testleri bildir.
+
+Bu örnek için fonksiyonun yerini bilmen gerekmez. Otomatik kapsamda yönetici aday dosya ve sembol adlarını inceler. Çalışana seçilen kod parçaları gider. Her iki profilin tüketimi de sayılır.
+
+**Hafif yönetici** isteğe bağlıdır. Projenin Terminal sekmesinde önce işi yapacak hesabı seç. Ardından “Yönetici yok” listesinden farklı bir Claude profili seç. Çalışan profil veya proje değiştiğinde yönetici seçimi sıfırlanır. Claude Desktop gerekmez.
+
+```powershell
+& $accora manage 'Example lead' 'Example reviewer' 'No tools. Calculate 17 times 23. Reply only with the integer.'
+& $accora manage --project 'Example lead' 'Example reviewer' 'Yalnızca src/lib.rs içindeki parse fonksiyonunu incele.'
+```
+
+- **Yalnızca metin** modunda Claude görevin araçsız yapılabileceğine karar verirse Accora özgün mesajı seçilen Claude veya Gemini profiline aynen iletir. Her görev bağımsızdır. Yerel hesaplama kısayolu kullanılmaz.
+- **Otomatik** seçimi, yöneticiyle yapılan Claude ve Gemini proje incelemelerinde varsayılandır. Terminalde yönetici seç, komut satırında `manage --project` kullan. Görevde kaynak yolu varsa arama o yollarla sınırlanır. Yol yoksa Accora klasör ve dosya adlarını görevdeki sözcüklerle eşleştirir. En fazla 12.000 girdi incelenir. Gizli klasörler, bağımlılıklar ve yaygın derleme çıktıları atlanır. Sürekli tarama veya kalıcı indeks yoktur.
+- Yönetici görevle birlikte aday dosya ve simge adlarını alır. Kod bölümlerini numarayla seçer. Seçili satırlar yalnızca çalışana gider. Sonuçta `focus` alanı dosya ve satırları gösterir. Her aday dosyanın ilk 512 KiB bölümü taranır. Bir kod bölümü en fazla 180 satırdır. Uzun işlevler veya farklı adlandırmalar eksik sonuç verebilir. Gerektiğinde manuel aralık seç.
+- **Ekonomik** (`--scope economy`) en fazla 4, **Otomatik** (`--scope auto`) 8, **Derin inceleme** (`--scope deep`) 14 bölüm seçtirir. **Manuel** modda aşağıdaki `--focus` seçeneğini kullan. Codex çalışanı standart salt okunur proje incelemesini kullanır.
+- Yönetici dosya veya sohbet geçmişi almaz. 4096 baytı aşan mesajların yalnızca başını ve sonunu görür. Çalışan görev metninin tamamını alır. Her iki profil de kendi sağlayıcısına istek gönderir. Bir görevde en fazla bir yönetici ve bir çalışan çağrılır. Yanıt tekrar yöneticiye gönderilmez.
+- JSON çıktısında `manager.tokens` yöneticiye, `tokens` çalışana aittir. `total_tokens` ikisinin toplamıdır. Gemini için önce sağlayıcının `total_tokens` değeri kullanılır. Bu alan yoksa giriş ve çıkış toplanır. Gemini önbellek okuma ve düşünme sayaçları ayrıca gösterilir, toplama ikinci kez eklenmez. Geçmiş kullanım kayıtları geriye dönük değiştirilmez.
+
+**Görev ayarları** Terminal sekmesinde mesaj alanının altındadır. Komut satırında seçenekleri profil adlarından önce yaz.
+
+```powershell
+& $accora manage --project --effort low --budget 16000 --focus 'src/main.py:run,10-25' --focus 'tests/test_main.py:test_run' 'Example lead' 'Example reviewer' 'Tarih filtresini ve test kapsamını incele.'
+```
+
+- **Düşünme** Gemini modelinin desteklediği seviyelerden birini seçer. Seçim boşsa normal incelemede sağlayıcının varsayılanı, özel model belirtilmemiş araçsız görevlerde düşük seviye kullanılır.
+- **Token bütçesi** boşsa sınır yoktur. Accora gönderim öncesinde metnin UTF-8 bayt sayısını ihtiyatlı bir ön kontrol olarak kullanır. Bu, gerçek token sayımından farklıdır ve bazı istekleri erken durdurabilir. Yönetici tüketimi kalan bütçeden düşülür. Gemini tamamlanan adımın kullanımını bildirdiğinde sınıra ulaşılırsa işlem durdurulur. Sağlayıcının tek adımı sınırı aşabilir. Ara sayaç bildirmeyen çağrılarda aşım sonuçta görünür.
+- **Yalnızca seçili kod** Claude veya Gemini için her satıra bir göreli yol alır. Python üst düzey işlevleri ad ve girintiyle seçilir. Diğer kaynak dosyaları veya karmaşık tanımlar için orijinal satır aralıklarını kullan. Accora en fazla 8 dosyayı yerelde okur, seçilen kısımları satır numarasıyla çalışana gönderir. Dosya başına 8 MiB tarama, aralık başına 500 satır ve toplam 32 KiB alıntı sınırı vardır. Seçim bulunamazsa gönderim durur. Çalışan dosya araçlarını ve önceki oturumu kullanmaz. Alan boşsa normal proje incelemesi geçerlidir.
+
+**Harici yönetici** basit soruları kendi çözebiliyorsa ikinci bir profil çağırmasına gerek yoktur. Bağımsız işler için yeni oturum aç. Gereken kısa soruyu tek sefer aktar. `--text` ile yalnızca yanıt döner. Token sayaçları Accora'da tutulur. Bu seçenek `run`, `role`, `quick`, `manage` ve `ask` için geçerlidir. Yönetici uygulamanın kendi geçmişi ve harcaması ayrı kalır.
+
+**Fast** profil düzenleme ekranında isteğe bağlıdır ve başlangıçta kapalıdır. Desteklenen model ve planlarda Accora her görev için hızlı hizmet ister. Otomatik seçimdeki görevler ve ayrı terminaller de bu tercihi kullanır. [Codex Fast](https://learn.chatgpt.com/docs/agent-configuration/speed) kotayı daha hızlı tüketebilir. [Claude Fast](https://code.claude.com/docs/en/fast-mode) kullanım kredisi gerektirir ve ekip iznine bağlı olabilir. Hız modunun kabulü sağlayıcıya bağlıdır. Hızlı soru modu Fast seçeneğini açmaz.
+
+**Düzenleme yetkisi** başlangıçta kapalıdır. Projede **Codex düzenlemesine izin ver** seçildiğinde `& $accora edit sample-dev '…'` proje dosyalarını değiştirebilir. Accora, Codex’in kabuk araçlarını, eklentilerini, kancalarını ve alt ajanlarını kapatır. Bu yüzden kabuk gerektiren okuma, test ve kurulum adımları çalışmayabilir. Claude görevlerinde yalnızca dosya okuma ve arama araçları kullanılabilir. Ayrı Claude terminalinde dosya düzenleme de açıktır. Kurulum gerekiyorsa paket adını, amacını ve komutu iste. Komutu inceleyip ayrı olarak onayla.
+
+**Claude Desktop** kendi komutlarını Accora’ya uğramadan çalıştırabilir. Yerel projede `.claude/settings.local.json` içindeki `permissions.ask` listesine `Bash` ve `PowerShell` ekle. Manuel modda, komutu inceledikten sonra yalnızca o çalıştırmaya izin ver. Proje kuralları diğer programları veya makinenin tamamını kapsamaz. Dosya değişiklikleri sonraki bir derlemenin bağımlılıklarını değiştirebilir.
+
+Yerel komutlar çalışma klasörüne göre izin kontrolü yapar. Aynı Windows kullanıcısıyla çalışan başka programlar da izinli klasörden bu komutları çağırabilir. Bu özellik uygulama kimliği doğrulamaz. İç içe projelerde en derindeki kayıt geçerlidir.
+
+## Kaynaklar ve veriler
+
+- Hesap seçimi için her iki kota penceresi de biliniyor, en çok 15 dakika önce ölçülmüş, süresi dolmamış ve ayrılan payın üzerinde olmalıdır. Otomatik seçime açık uygun hesaplar arasında önce haftalık sıfırlanmasına 6 saatten az kalanlar, sonra kısa kotası 30 dakika içinde yenilenecekler değerlendirilir. Aynı öncelikte daha fazla kullanılabilir payı olan hesap öne çıkar.
+- Sayaçlar yalnızca Accora üzerinden tamamlanan yönetilen görevlerin bildirdiği tokenları gösterir. Giriş, çıkış, önbellek okuma ve yazma ayrı tutulur. `—` veri bulunmadığını belirtir. Başka uygulamalardaki harcamalar ve ayrı terminaller dahil değildir.
+- Varsayılan sınır iki eş zamanlı görevdir. Aynı profilde iki yönetilen iş aynı anda çalışmaz. Yönetilen görevlerin süre sınırı 30 dakikadır. Ayrı terminalin izinleri ve kapanışı sağlayıcının kontrolündedir.
+- Ayarlar, görev durumları ve günlük toplamlar `%LOCALAPPDATA%\Accora\accora.sqlite` içindedir. Mesajlar bu veritabanına yazılmaz. Sağlayıcı araçları profil dizinlerinde oturum bilgisi ve geçmiş tutabilir. Codex kimlik dosyalarını içerebilen `%LOCALAPPDATA%\Accora\profiles` dizinini paylaşma. Profili listeden kaldırmak bu dizini silmez.
+- Accora uygulama telemetrisi, sürekli kota taraması, zamanlanmış görev veya başlangıç servisi eklemez. Giriş, kota sorgusu, model kullanımı ve Git indirme işlemleri ilgili dış hizmetlerle iletişim kurabilir. İstemler ve incelenen proje içerikleri seçilen sağlayıcıya gidebilir.
+
+## Geliştirme
+
+Windows x64, Rust stable MSVC, Microsoft C++ Build Tools, Windows SDK ve WebView2 gerekir. Rust bağımlılık sürümleri `Cargo.lock` ile sabitlenmiştir. Hazır araçlar ve önbellek ile proje kökünde çalıştır.
+
+```powershell
+.\build.cmd test
+.\build.cmd release
+```
+
+Komutlar çevrimdışı çalışır. Gerekli bağımlılıklar yerel önbellekte yoksa derleme durur. Yeni bir ortamda bağımlılıkları indirmek istiyorsan önce `cargo fetch --locked --target x86_64-pc-windows-msvc` çalıştır. Varsayılan çıktı `target\release\accora.exe` dosyasıdır. `ACCORA_TOOLS` isteğe bağlı olarak taşınabilir bir Cargo ve Rustup kurulumunun kökünü belirtir.
+
+Testlerde bellek içi SQLite, sahte veriler ve görünmeyen bir WebView2 penceresi kullanılır. Gerçek sağlayıcıya bağlanılmaz. Canlı oturumların ve kota yanıtlarının ayrıca doğrulanması gerekir.
+
+Accora, [MIT lisansı](LICENSE) ile dağıtılır. Windows paketindeki üçüncü taraf bildirimlerini dağıtım sırasında koru.

@@ -1,0 +1,15 @@
+/target/
+/gen/
+*.sqlite*
+*.log
+*.exe
+.env
+.env.*
+*.pdb
+*.zip
+/dist/
+/profiles/
+*.pem
+*.key
+*.pfx
+*.db*

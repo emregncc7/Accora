@@ -1,0 +1,584 @@
+use crate::data::*;
+use serde_json::{json, Value};
+use std::{
+    env, fs,
+    io::{BufRead, BufReader, Read, Write},
+    os::windows::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    sync::{mpsc, OnceLock},
+    thread,
+    time::{Duration, Instant},
+};
+
+pub const HIDDEN: u32 = 0x08000000;
+const NEW_CONSOLE: u32 = 0x10;
+
+pub fn system(file: &str) -> PathBuf {
+    PathBuf::from(env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into())).join("System32").join(file)
+}
+
+pub fn powershell(script: &str) -> Result<String> {
+    let out=Command::new(system("WindowsPowerShell\\v1.0\\powershell.exe"))
+        .args(["-NoProfile","-NonInteractive","-STA","-Command",script])
+        .creation_flags(HIDDEN).output().map_err(err)?;
+    if !out.status.success() {return Err("Windows komutu tamamlanamadı.".into())}
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+pub fn binary(provider: &str) -> Option<PathBuf> {
+    let file=match provider {
+        "Codex"=>"codex.exe","Claude"=>"claude.exe","Gemini"=>"agy.exe","Git"=>"git.exe", _=>return None,
+    };
+    let mut dirs:Vec<PathBuf>=env::split_paths(&env::var_os("PATH").unwrap_or_default())
+        .filter(|d|d.is_absolute()).collect();
+    if let Some(home)=env::var_os("USERPROFILE") {
+        dirs.push(PathBuf::from(home).join(".local/bin"));
+    }
+    if provider=="Gemini" {
+        if let Some(local)=env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("agy/bin"));
+        }
+        if let Some(dev)=env::current_exe().ok()?.parent()?.parent()?.parent() {
+            if dev.file_name().is_some_and(|s|s.eq_ignore_ascii_case("AccoraDev")) {
+                dirs.insert(0,dev.join("agy"));
+            }
+        }
+    }
+    if provider=="Claude" {
+        if let Some(local)=env::var_os("LOCALAPPDATA") {
+            dirs.push(PathBuf::from(local).join("Microsoft/WinGet/Links"));
+        }
+    }
+    if let Some(dev)=env::current_exe().ok()?.parent()?.parent()?.parent() {
+        if provider=="Git" && dev.file_name().is_some_and(|s|s.eq_ignore_ascii_case("AccoraDev")) {dirs.push(dev.join("git/cmd"));}
+        if provider=="Claude" && dev.file_name().is_some_and(|s|s.eq_ignore_ascii_case("AccoraDev")) {
+            dirs.push(dev.join("claude"));
+        }
+    }
+    if provider=="Git" {
+        if let Some(p)=env::var_os("ProgramFiles") {dirs.push(PathBuf::from(p).join("Git/cmd"));}
+    }
+    if let Some(path)=dirs.iter().map(|d|d.join(file)).find(|p|p.is_file()) {return Some(path);}
+    static CODEX:OnceLock<Option<PathBuf>>=OnceLock::new();
+    if provider!="Codex" {return None;}
+    CODEX.get_or_init(|| {
+        let path=powershell("(Get-AppxPackage -Name OpenAI.Codex).InstallLocation").ok()?;
+        if !Path::new(&path).is_absolute(){return None}
+        let exe=PathBuf::from(path).join("app/resources/codex.exe");
+        exe.is_file().then_some(exe)
+    }).clone()
+}
+
+pub fn command(p:&Profile)->Result<Command> {
+    let path=binary(&p.provider).ok_or_else(||format!("{} terminal aracı bulunamadı. Otomatik kurulum yapılmadı.",p.provider))?;
+    let home=p.home()?;
+    fs::create_dir_all(&home).map_err(err)?;
+    let mut cmd=Command::new(path);
+    cmd.env_clear().current_dir(&home);
+    for key in ["SystemRoot","WINDIR","COMSPEC","TEMP","TMP","PATH","PATHEXT","USERPROFILE",
+                "APPDATA","LOCALAPPDATA","HOMEDRIVE","HOMEPATH","PROGRAMDATA","ProgramFiles",
+                "ProgramFiles(x86)","USERNAME","USERDOMAIN","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS"] {
+        if let Some(v)=env::var_os(key) {cmd.env(key,v);}
+    }
+    cmd.env("DO_NOT_TRACK","1");
+    match p.provider.as_str() {
+        "Codex"=>{cmd.env("CODEX_HOME",&home)
+            .args(["-c","cli_auth_credentials_store=\"file\"","-c","analytics.enabled=false",
+                "-c","check_for_update_on_startup=false","-c","feedback.enabled=false"]);},
+        "Claude"=>{cmd.env("CLAUDE_CONFIG_DIR",&home)
+            .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC","1")
+            .env("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL","1")
+            .env("DISABLE_AUTOUPDATER","1");},
+        "Gemini"=>{cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE","true");},
+        _=>return Err("Bu sağlayıcı henüz desteklenmiyor.".into()),
+    }
+    Ok(cmd)
+}
+
+// Prefer removing execution tools to trying to recognize every installer or script.
+pub(crate) fn restrict_tools(cmd: &mut Command, provider: &str, fast:bool, quick:bool) -> Result<()> {
+    match provider {
+        "Codex" => {
+            for feature in ["shell_tool","hooks","apps","plugins","code_mode","multi_agent","multi_agent_v2"] {
+                cmd.args(["--disable", feature]);
+            }
+            cmd.args(["-c","mcp_servers={}","-c","web_search=\"disabled\""]);
+            if fast {cmd.args(["-c","features.fast_mode=true","-c","service_tier=\"fast\""]);}
+        }
+        "Claude" => {
+            cmd.args(["--restricted","--strict-mcp-config","--setting-sources","",
+                      "--disable-slash-commands","--settings",
+                      &json!({"disableAllHooks":true,"fastMode":fast}).to_string()]);
+        }
+        "Gemini" => {
+            let mut settings=json!({"agentMode":"plan","toolPermission":"request-review",
+                "allowNonWorkspaceAccess":false,
+                "permissions":{"deny":["command(*)","unsandboxed(*)","write_file(*)","mcp(*)",
+                                       "read_url(*)","execute_url(*)"]}});
+            if quick {
+                settings["permissions"]["deny"].as_array_mut().unwrap().push(json!("read_file(*)"));
+                cmd.args(["--no-server","--agent","accora-quick"]);
+            }
+            cmd.args(["--mode","plan","--settings",&settings.to_string()]);
+        }
+        _ => return Err("Bu araçta komut kısıtlaması desteklenmiyor. Terminal açılmadı.".into()),
+    }
+    Ok(())
+}
+
+// Only explicit user actions open a provider window. No tokens are copied into Accora.
+pub fn interactive(p:&Profile, project:Option<&Project>,model:&str)->Result<()> {
+    let mut cmd=command(p)?;
+    if let Some(proj)=project {
+        if !p.permits(proj.id) {return Err("Bu proje profili kullanamaz.".into());}
+        folder(Path::new(&proj.path))?;
+        cmd.current_dir(&proj.path);
+        restrict_tools(&mut cmd, &p.provider,p.fast,false)?;
+        if p.provider=="Claude" {
+            cmd.args(["--tools","Read,Glob,Grep,Edit,Write","--permission-mode","default"]);
+        }
+        set_model(&mut cmd,model)?;
+    } else {
+        match p.provider.as_str(){
+            "Codex"=>{cmd.arg("login");},
+            "Claude"=>{cmd.args(["auth","login"]);},
+            "Gemini"=>{cmd.arg("login");},
+            _=>return Err("Bu sağlayıcı için korumalı oturum açma desteklenmiyor.".into())
+        }
+    }
+    let mut child=cmd.creation_flags(NEW_CONSOLE).spawn().map_err(err)?;
+    if project.is_none() &&
+        !child.wait().map_err(err)?.success() {
+        return Err("Oturum açma tamamlanmadı. Tekrar deneyin.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_model(model:&str)->Result<()> {
+    if model.starts_with('-') || model.len()>120 || !model.chars().all(|c|c.is_ascii_alphanumeric()||"._:/-".contains(c)){
+        return Err("Geçersiz model kimliği.".into());
+    }
+    Ok(())
+}
+
+fn set_model(cmd:&mut Command, model:&str)->Result<()> {
+    validate_model(model)?;
+    if !model.is_empty() {cmd.args(["--model",model]);}
+    Ok(())
+}
+
+fn window(v:&Value,frac:bool)->Option<Limit>{
+    let used=if frac {v["utilization"].as_f64()? * 100.0} else {v["usedPercent"].as_f64()?};
+    let reset=v["resetsAt"].as_u64()?;
+    if !(0.0..=100.0).contains(&used) || reset==0 {return None}
+    Some(Limit{used,reset})
+}
+
+pub fn codex_quota(v:&Value)->Quota {
+    let mut q=Quota{observed:now(),..Quota::default()};
+    for key in ["primary","secondary"] {
+        let w=&v[key];
+        match w["windowDurationMins"].as_u64() {
+            Some(300)=>q.short=window(w,false),
+            Some(10080)=>q.weekly=window(w,false),
+            _=>{}
+        }
+    }
+    q
+}
+
+pub fn refresh(db: &rusqlite::Connection, p: &Profile) -> Result<Quota> {
+    match p.provider.as_str() {
+        "Codex" => refresh_codex(p),
+        "Claude" => claude_quota(db, &claude_usage(p)?),
+        "Gemini" => gemini_quota(db, &gemini_usage(p)?),
+        _ => Err("Bu sağlayıcı için kota sorgusu desteklenmiyor.".into()),
+    }
+}
+
+pub(crate) fn gemini_quota(db:&rusqlite::Connection, v:&Value)->Result<Quota>{
+    let command=&v["command"];
+    if v["status"]!="SUCCESS" || command["name"]!="usage" {
+        return Err("Antigravity kota sorgusu başarısız. Google oturumunu kontrol edin.".into())
+    }
+    let mut q=Quota{observed:now(),..Default::default()};
+    for group in command["data"]["groups"].as_array().into_iter().flatten() {
+        for b in group["buckets"].as_array().into_iter().flatten() {
+            // Other providers share a separate allowance on the same Google account.
+            let slot=match b["id"].as_str(){
+                Some("gemini-5h")=>&mut q.short,
+                Some("gemini-weekly")=>&mut q.weekly,
+                _=>continue,
+            };
+            let Some(left)=b["remaining_fraction"].as_f64().filter(|f|(0.0..=1.0).contains(f)) else{continue};
+            let reset=match &b["reset_time"]{
+                Value::Null if left==1.0=>0,
+                Value::String(s)=>match db.query_row("SELECT unixepoch(?1)",[s],|r|r.get::<_,u64>(0)){
+                    Ok(t) if t>q.observed=>t,
+                    _=>continue,
+                },
+                _=>continue,
+            };
+            *slot=Some(Limit{used:100.0-left*100.0,reset});
+        }
+    }
+    if q.short.is_none() && q.weekly.is_none(){
+        return Err("Google bu hesap için Gemini kota yüzdesi bildirmedi. Planı ve giriş yöntemini kontrol edin.".into())
+    }
+    Ok(q)
+}
+
+// The usage subcommand reads account limits without sending a model prompt.
+fn gemini_usage(p:&Profile)->Result<Value>{
+    let mut cmd=command(p)?;
+    cmd.args(["usage","--json"]).creation_flags(HIDDEN)
+        .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let (_job,mut child)=crate::process::spawn(&mut cmd).map_err(err)?;
+    let (tx,rx)=mpsc::channel();
+    let stdout=child.stdout.take().unwrap();
+    thread::spawn(move||{
+        let data=serde_json::from_reader::<_,Value>(stdout.take(1024*1024));
+        let _=tx.send(data);
+    });
+    rx.recv_timeout(Duration::from_secs(20))
+        .map_err(|_|"Gemini kota sorgusu zaman aşımına uğradı.")?
+        .map_err(|_|"Google hesabıyla oturum açın. Antigravity CLI 1.5.22 veya üstü gerekli.".into())
+}
+
+// get_usage is a control message, not a model turn. Never fall back to a prompt.
+fn claude_usage(p: &Profile) -> Result<Value> {
+    let mut cmd = command(p)?;
+    // The blanket switch also suppresses usage lookups. Respect an explicit
+    // system/user override and keep both telemetry channels disabled here.
+    if env::var_os("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC").is_none() {
+        cmd.env_remove("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC");
+    }
+    cmd.env("DISABLE_TELEMETRY", "1").env("DISABLE_ERROR_REPORTING", "1")
+        .env("DISABLE_BUG_COMMAND", "1").env("DISABLE_FEEDBACK_COMMAND", "1")
+        .args(["-p", "--input-format", "stream-json", "--output-format", "stream-json",
+               "--verbose", "--no-session-persistence", "--restricted", "--permission-mode",
+               "dontAsk", "--strict-mcp-config", "--tools", "", "--setting-sources", ""])
+        .creation_flags(HIDDEN).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let (_job, mut child) = crate::process::spawn(&mut cmd).map_err(err)?;
+    let request = json!({"type":"control_request","request_id":"accora",
+                         "request":{"subtype":"get_usage","skip_behaviors":true}});
+    writeln!(child.stdin.take().unwrap(), "{request}").map_err(err)?;
+    let out = child.stdout.take().unwrap();
+    let (tx,rx) = mpsc::sync_channel(1);
+    thread::spawn(move || {
+        for line in BufReader::new(out.take(1_000_000)).lines().map_while(|v| v.ok()) {
+            let Ok(msg) = serde_json::from_str::<Value>(&line) else {continue};
+            if msg["type"]=="control_response" && msg["response"]["request_id"]=="accora" {
+                let _ = tx.send(msg["response"].clone());
+                break;
+            }
+        }
+    });
+    let response = rx.recv_timeout(Duration::from_secs(20)).map_err(|e| match e {
+        mpsc::RecvTimeoutError::Timeout => "Claude kota sorgusu 20 saniyede tamamlanmadı.",
+        _ => "Claude Code yanıt vermedi. Bu profilin oturumunu ve CLI sürümünü kontrol edin.",
+    })?;
+    if response["subtype"]!="success" {
+        return Err("Claude Code kota isteğini kabul etmedi. Bu profilin oturumunu kontrol edin.".into());
+    }
+    Ok(response["response"].clone())
+}
+
+pub(crate) fn claude_quota(db: &rusqlite::Connection, data: &Value) -> Result<Quota> {
+    // get_usage returns percentages (0..100); rate_limit_event uses fractions (0..1).
+    let parse = |key: &str| -> Option<Limit> {
+        let v = &data["rate_limits"][key];
+        let used = v["utilization"].as_f64()?;
+        if !(0.0..=100.0).contains(&used) { return None; }
+        let reset = match &v["resets_at"] {
+            Value::Null if used==0.0 => 0, // first message starts this window
+            value => {
+                let t: u64 = db.query_row("SELECT unixepoch(?1)", [value.as_str()?], |r|r.get(0)).ok()?;
+                if t<=now() {return None;}
+                t
+            }
+        };
+        Some(Limit {used, reset})
+    };
+    if data["rate_limits_available"]==false {
+        return Err("Bu Claude oturumu plan kotalarını sunmuyor. Hesap ve ekip seçimini kontrol edin.".into());
+    }
+    let short = parse("five_hour");
+    let weekly = parse("seven_day");
+    if short.is_none() && weekly.is_none() {
+        return Err("Claude kota verisi döndürmedi. Oturumu ve ekip politikasını kontrol edip tekrar deneyin.".into());
+    }
+    Ok(Quota {short, weekly, observed: now(), ..Default::default()})
+}
+
+fn refresh_codex(p:&Profile)->Result<Quota>{
+    let (_job, mut child) = crate::process::spawn(command(p)?.args(["app-server","--listen","stdio://"])
+        .creation_flags(HIDDEN).stdin(Stdio::piped()).stdout(Stdio::piped())
+        .stderr(Stdio::null())).map_err(err)?;
+    let (tx,rx)=mpsc::sync_channel(1);
+    let mut input=child.stdin.take().unwrap();
+    let out=child.stdout.take().unwrap();
+    thread::spawn(move||{
+        let query=|| -> Result<Quota>{
+            writeln!(input,"{}",json!({"id":1,"method":"initialize","params":{
+                "clientInfo":{"name":"accora","title":"Accora","version":env!("CARGO_PKG_VERSION")}}})).map_err(err)?;
+            for line in BufReader::new(out.take(2_000_000)).lines().map_while(|l|l.ok()){
+                let Ok(msg)=serde_json::from_str::<Value>(&line) else{continue};
+                if msg["error"].is_object() {return Err("Kota alınamadı. Codex oturumunu kontrol edin.".into());}
+                if msg["id"]==1 {
+                    writeln!(input,"{}",json!({"method":"initialized","params":{}})).map_err(err)?;
+                    writeln!(input,"{}",json!({"id":2,"method":"account/rateLimits/read","params":{}})).map_err(err)?;
+                }else if msg["id"]==2 {
+                    let q=codex_quota(&msg["result"]["rateLimits"]);
+                    if q.short.is_none() && q.weekly.is_none() {break}
+                    return Ok(q)
+                }
+            }
+            Err("5 saatlik veya haftalık kota bildirilmedi.".into())
+        };
+        let _=tx.send(query());
+    });
+    let response=rx.recv_timeout(Duration::from_secs(15));
+    response.map_err(|_|"Codex kota sorgusu zaman aşımına uğradı.".to_string())?
+}
+
+#[derive(Default,serde::Serialize)]
+pub struct Reply {
+    pub text:String,
+    pub session:String,
+    pub input:u64,
+    pub output:u64,
+    pub cache_read:u64,
+    pub cache_write:u64,
+    pub thinking:u64,
+    pub reported_total:Option<u64>,
+    #[serde(skip)]
+    google:bool,
+    #[serde(skip)]
+    pub budget_stop:bool,
+    #[serde(skip)]
+    pub quota:Option<Quota>,
+    #[serde(skip)]
+    failed:bool,
+}
+
+impl Reply {
+    pub fn tokens(&self)->u64 {
+        self.reported_total.unwrap_or_else(||self.input+self.output+if self.google {0}else{self.cache_read+self.cache_write})
+    }
+
+    fn google_usage(&mut self,usage:&Value){
+        // Preserve provider counters. Cache and thinking can overlap other fields.
+        self.input=usage["input_tokens"].as_u64().unwrap_or(0);
+        self.output=usage["output_tokens"].as_u64().unwrap_or(0);
+        self.thinking=usage["thinking_tokens"].as_u64().unwrap_or(0);
+        self.cache_read=usage["cache_read_tokens"].as_u64().unwrap_or(0);
+        self.google=true;
+        self.reported_total=usage["total_tokens"].as_u64().filter(|&n|n>0);
+    }
+
+    pub fn parse(&mut self, v:&Value) {
+        if v["event"]=="result" {
+            let result=&v["result"];
+            let usage=&result["usage"];
+            self.failed=result["status"]!="SUCCESS";
+            self.text=result["response"].as_str().unwrap_or_default().into();
+            self.session=result["conversation_id"].as_str().unwrap_or_default().into();
+            self.google_usage(usage);
+            return;
+        }
+        let usage=&v["usage"];
+        match v["type"].as_str().unwrap_or_default(){
+            "thread.started"=>self.session=v["thread_id"].as_str().unwrap_or_default().to_string(),
+            "item.completed" if v["item"]["type"]=="agent_message"=>{
+                if let Some(t)=v["item"]["text"].as_str(){self.text=t.to_string()}
+            }
+            "turn.completed"=>{
+                self.cache_read=usage["cached_input_tokens"].as_u64().unwrap_or(0);
+                self.input=usage["input_tokens"].as_u64().unwrap_or(0).saturating_sub(self.cache_read);
+                self.output=usage["output_tokens"].as_u64().unwrap_or(0);
+            }
+            "turn.failed"=>self.failed=true,
+            "result"=>{
+                self.failed=v["is_error"]==true;
+                self.session=v["session_id"].as_str().unwrap_or_default().into();
+                self.text=v["result"].as_str().unwrap_or_default().into();
+                self.input=usage["input_tokens"].as_u64().unwrap_or(0);
+                self.output=usage["output_tokens"].as_u64().unwrap_or(0);
+                self.cache_read=usage["cache_read_input_tokens"].as_u64().unwrap_or(0);
+                self.cache_write=usage["cache_creation_input_tokens"].as_u64().unwrap_or(0);
+            }
+            "rate_limit_event"=>{
+                let info=&v["rate_limit_info"];
+                if info["overageEnabled"]==true||info["status"]=="rejected"{self.failed=true}
+                let w=&info["unifiedWindows"];
+                if w.is_object(){
+                    let short=window(&w["five_hour"],true);
+                    let weekly=window(&w["seven_day"],true);
+                    if short.is_some() || weekly.is_some() {
+                        self.quota=Some(Quota{observed:now(), short, weekly, ..Default::default()});
+                    }
+                }
+            }
+            _=>{}
+        }
+    }
+}
+
+pub(crate) fn claude_task(cmd:&mut Command, quick:bool, external:bool, system:&str) {
+    cmd.args(["-p","--permission-mode","dontAsk","--output-format","stream-json","--verbose"]);
+    if quick || external {cmd.arg("--no-session-persistence");}
+    if quick {
+        let instruction=if system.is_empty(){"Answer briefly using only the supplied text."}else{system};
+        cmd.env("CLAUDE_CODE_DISABLE_AUTO_MEMORY","1")
+            .args(["--tools","","--system-prompt",instruction]);
+    } else {
+        cmd.args(["--tools","Read,Glob,Grep"]);
+    }
+}
+
+// The CLI discovers this definition in its working directory, outside the project.
+const QUICK_AGENT:&str=r#"---
+name: accora-quick
+description: Answer one short question without tools.
+mainAgent: true
+subagent: false
+excludeDefaultComponents: true
+tools: []
+---
+Answer briefly using only the supplied text.
+"#;
+
+fn ensure_quick_agent(dir:&Path)->Result<()>{
+    let agents=dir.join(".agents/agents");
+    fs::create_dir_all(&agents).map_err(err)?;
+    let file=agents.join("accora-quick.md");
+    match fs::File::create_new(&file) {
+        Ok(mut f)=>f.write_all(QUICK_AGENT.as_bytes()).map_err(err),
+        Err(e) if e.kind()==std::io::ErrorKind::AlreadyExists=>{
+            if fs::read_to_string(&file).map_err(err)?.trim()!=QUICK_AGENT.trim(){
+                return Err("Gemini hızlı soru tanımı değişmiş. Dosyanın üzerine yazılmadı.".into())
+            }
+            Ok(())
+        }
+        Err(e)=>Err(err(e)),
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Meter {
+    seen:std::collections::HashSet<u64>,
+    paid:Reply,
+}
+
+impl Meter {
+    pub fn reached(&mut self,event:&Value,budget:u64)->bool {
+        if budget==0 || event["event"]!="step_update" {return false}
+        let step=&event["step_update"];
+        let Some(id)=step["step_index"].as_u64() else{return false};
+        if step["state"]!="DONE" || !step["usage"].is_object() || !self.seen.insert(id){return false}
+        let mut part=Reply::default();
+        part.google_usage(&step["usage"]);
+        let r=&mut self.paid;
+        r.reported_total=Some(r.tokens()+part.tokens());
+        r.input+=part.input;
+        r.output+=part.output;
+        r.cache_read+=part.cache_read;
+        r.thinking+=part.thinking;
+        r.tokens()>=budget
+    }
+}
+
+pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
+           external:bool,mut check:impl FnMut()->Result<()>)->Result<Reply>{
+    let session = request.session.as_str();
+    if !p.permits(project.id){return Err("Bu profil projeye kapalı.".into())}
+    folder(Path::new(&project.path))?;
+    if session.len()>100 || !session.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-') || session.starts_with('-'){return Err("Oturum kimliği geçersiz.".into())}
+    let mut cmd=command(p)?;
+    let isolated=request.isolated();
+    restrict_tools(&mut cmd, &p.provider,p.fast,isolated)?;
+    if !isolated {cmd.current_dir(&project.path);}
+    match p.provider.as_str(){
+        "Codex"=>{
+            cmd.args(["exec","--ignore-user-config","--no-subagents","--json","--skip-git-repo-check"]);
+            if request.edit && external && project.allow_edits {
+                cmd.args(["--sandbox","workspace-write",
+                          "-c","sandbox_workspace_write.network_access=false",
+                          "-c","sandbox_workspace_write.exclude_tmpdir_env_var=true",
+                          "-c","sandbox_workspace_write.exclude_slash_tmp=true"]);
+            } else {
+                cmd.args(["--sandbox","read-only"]);
+            }
+            if external {cmd.arg("--ephemeral");}
+            set_model(&mut cmd,model)?;
+            if !session.is_empty(){cmd.args(["resume",session]);}
+            cmd.arg("-");
+        }
+        "Claude"=>{
+            claude_task(&mut cmd, isolated, external || request.manager!=0, request.system);
+            set_model(&mut cmd,model)?;
+            if !session.is_empty(){cmd.args(["--resume",session]);}
+        }
+        "Gemini"=>{
+            if isolated {ensure_quick_agent(&p.home()?)?;}
+            if !request.effort.is_empty() {cmd.args(["--effort",&request.effort]);}
+            else if isolated && model.is_empty() {cmd.args(["--effort","low"]);}
+            cmd.args(["--input-format","stream-json","--output-format","stream-json","--disable-slash-commands"]);
+            set_model(&mut cmd,model)?;
+            if !session.is_empty(){cmd.args(["--conversation",session]);}
+        }
+        _=>return Err("Bu sağlayıcı için ayrı terminal kullanın.".into())
+    }
+    let (_job, mut child) = crate::process::spawn(cmd.creation_flags(HIDDEN)
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())).map_err(err)?;
+    let output=child.stdout.take().unwrap();
+    let budget=request.budget;
+    let (stop,stopping)=mpsc::channel();
+    let reader=thread::spawn(move||{
+        let mut reply=Reply::default();
+        let mut meter=Meter::default();
+        for line in BufReader::new(output.take(32*1024*1024)).lines().map_while(|v|v.ok()){
+            if let Ok(v)=serde_json::from_str(&line){
+                if meter.reached(&v,budget){
+                    meter.paid.budget_stop=true;
+                    let _=stop.send(());
+                    return meter.paid
+                }
+                reply.parse(&v)
+            }
+        }
+        reply
+    });
+    let mut stdin=child.stdin.take().unwrap();
+    let message=if p.provider=="Gemini" {
+        json!({"event":"user","message":{"content":request.prompt}}).to_string()+"\n"
+    } else {request.prompt.clone()};
+    thread::spawn(move||{let _=stdin.write_all(message.as_bytes());});
+    let started=Instant::now();
+    let status=loop {
+        if let Some(status) = child.try_wait().map_err(err)? {
+            break status;
+        }
+        if started.elapsed().as_secs()>1800 {return Err("30 dakika sınırına ulaşıldı.".into())}
+        check()?;
+        if stopping.recv_timeout(Duration::from_millis(700)).is_ok(){
+            drop(_job);
+            break child.wait().map_err(err)?
+        }
+        if reader.is_finished(){thread::sleep(Duration::from_millis(25));}
+    };
+    for _ in 0..20 {
+        if reader.is_finished(){break}
+        thread::sleep(Duration::from_millis(50));
+    }
+    if !reader.is_finished(){return Err("Sağlayıcı çıkış akışını kapatmadı.".into())}
+    let mut reply=reader.join().map_err(|_|"Yanıt okunamadı.")?;
+    if reply.budget_stop {return Ok(reply)}
+    if isolated || external || request.manager!=0 {reply.session.clear();}
+    if !status.success() || reply.failed || reply.text.is_empty(){
+        return Err(format!("{} yanıt vermedi. Giriş, model, izin ve kota durumunu kontrol edin. Başka profil kullanılmadı.",p.provider))
+    }
+    Ok(reply)
+}

@@ -1,0 +1,185 @@
+use crate::{data::*,jobs::{self,Request},providers};
+use serde_json::{json,Value};
+use std::{env,fs,path::Path,process::Command,os::windows::process::CommandExt,io::Read};
+
+pub const HELP:&str="Accora · yerel proje komutları
+  accora profiles             Bu projede izinli profiller
+  accora usage                Saklanan kotalar ve bugünkü tokenlar
+  accora refresh <profil>     Seçilen profilin kotasını yenile
+  accora run <profil> <mesaj> Salt okunur tek görev
+  accora quick <profil> <mesaj> Claude veya Gemini ile tek soru
+  accora ask <profil> <mesaj> Basit tamsayı işlemini yerelde çöz, diğer soruları quick ile ilet
+  accora manage [--project] <Claude> <profil> <mesaj> Hafif yönetici, varsayılan dosyasız
+  Profil adından önce eklenebilen seçenekler
+    --scope auto|economy|deep|manual  manage --project için varsayılan otomatik\n    --effort low|medium|high  Gemini düşünme seviyesi
+    --budget <token>          Ön kontrol ve bildirilen adımlarda durdurma
+    --focus src/a.py:run,2-8 Seçili kodla araçsız inceleme (run veya manage --project)
+  accora --text quick <profil> <mesaj> Yalnızca yanıtı döndür (run, role, ask, manage için de geçerli)
+  accora edit <profil> <mesaj> İzinli projede Codex ile düzenleme
+  accora role <rol> <mesaj>   Rolün sabit veya önerilen profili
+  accora status               Bu projedeki son işler
+  accora stop <id>            Bu projedeki görevi durdur
+Mesaj yerine - ile standart girdiden okuyabilirsiniz.
+Komutları izin verilen proje klasöründen çalıştırın. Ağ çağrısı yalnızca görev gönderirken yapılır.";
+
+pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&'a [String]>{
+    while let [flag,value,rest @ ..]=tail {
+        match flag.as_str(){
+            "--scope"=>req.scope=value.clone(),
+            "--focus"=>req.focus.push(value.clone()),
+            "--effort"=>req.effort=value.clone(),
+            "--budget"=>req.budget=value.parse::<u64>().ok().filter(|n|*n>0).ok_or("Bütçe pozitif bir tam sayı olmalı.")?,
+            _=>break,
+        }
+        tail=rest;
+    }
+    Ok(tail)
+}
+
+pub fn cli(args:&[String])->Result<Value>{
+    let mut db=open()?;
+    let cfg=Config::read(&db)?;
+    let project=cfg.from_dir(&env::current_dir().map_err(err)?)?;
+    let accessible=||cfg.profiles.iter().filter(|p|p.permits(project.id));
+    match args[0].as_str(){
+        "profiles"|"usage"=>{
+            let mut list=vec![];
+            for p in accessible(){
+                let mut row=json!({"name":p.name,"provider":p.provider,"automatic":p.automatic,"fast":p.fast});
+                if args[0]=="usage"{row["quota"]=json!(p.quota);row["today"]=jobs::usage(&db,p.id)?;}
+                list.push(row)
+            }
+            Ok(json!({"project":project.name,"allow_edits":project.allow_edits,"profiles":list,"roles":project.roles.iter().map(|r|&r.name).collect::<Vec<_>>()}))
+        }
+        "run"|"quick"|"ask"|"role"|"edit"|"manage" if args.len()>=3=>{
+            let find=|name:&str|accessible().find(|p|same(&p.name,name)).map(|p|p.id).ok_or("Bu projede böyle bir profil yok.");
+            let mut req=Request{project:project.id,edit:args[0]=="edit",quick:matches!(args[0].as_str(),"quick"|"ask"),..Default::default()};
+            let mut tail=&args[1..];
+            if args[0]=="manage"{
+                req.quick=tail[0]!="--project";
+                if !req.quick {tail=&tail[1..]}
+            }
+            tail=task_options(tail,&mut req)?;
+            if tail.len()<2 {return Err(HELP.into())}
+            if args[0]=="manage" {
+                if tail.len()<3 {return Err(HELP.into())}
+                req.manager=find(&tail[0])?;
+                tail=&tail[1..];
+            }
+            if args[0]=="role"{req.role=tail[0].clone()}
+            else{req.profile=find(&tail[0])?}
+            req.prompt=tail[1..].join(" ");
+            if req.prompt=="-"{
+                req.prompt.clear();
+                std::io::stdin().take(65537).read_to_string(&mut req.prompt).map_err(err)?;
+            }
+            if args[0]=="ask" {
+                if let Some(text)=jobs::local_answer(&req.prompt) {
+                    return Ok(json!({"local":true,"reply":{"text":text}}))
+                }
+            }
+            jobs::run(&mut db,req,true)
+        }
+        "refresh" if args.len()==2=>{
+            let p=accessible().find(|p|same(&p.name,&args[1])).ok_or("Bu projede böyle bir profil yok.")?;
+            if active_runs(&db)?.iter().any(|(_,id)|*id==p.id){return Err("Profil şu an çalışıyor.".into())}
+            let quota=providers::refresh(&db,p);
+            jobs::update_quota(&mut db,p.id,quota.clone(),false)?;
+            Ok(json!({"name":p.name,"quota":quota?}))
+        }
+        "status"=>jobs::status(&db,project.id),
+        "stop" if args.len()==2=>jobs::cancel(&db,project.id,args[1].parse().map_err(err)?),
+        _=>Err(HELP.into()),
+    }
+}
+
+pub(crate) fn snapshot(db:&rusqlite::Connection)->Result<Value>{
+    let cfg=Config::read(db)?;
+    let mut counts=json!({});
+    let mut suggestions=json!({});
+    let mut tools=json!({});
+    let busy=active_runs(db)?;
+    for a in &cfg.profiles{counts[a.id.to_string()]=jobs::usage(db,a.id)?;}
+    for key in ["Codex","Claude","Gemini","Git"]{
+        tools[key]=json!(providers::binary(key).is_some());
+        for proj in &cfg.projects {
+            if let Some(p)=recommend(&cfg,proj.id,key,&busy,now()){
+                suggestions[format!("{}:{}",proj.id,key)]=json!(p.id);
+            }
+        }
+    }
+    Ok(json!({"config":cfg,"tools":tools,"counts":counts,"suggestions":suggestions,
+              "runs":jobs::status(db,0)?,"exe":env::current_exe().map_err(err)?}))
+}
+
+pub fn new_folder(parent:&str,name:&str,url:Option<&str>)->Result<String>{
+    let base=folder(Path::new(parent))?;
+    if name.trim().is_empty() || name=="." || name==".." || name.ends_with(['.',' ']) ||
+        name.chars().any(|c| c.is_control()||r#"\/:*?"<>|"#.contains(c)){
+        return Err("Yeni klasör için tek ve geçerli bir ad girin.".into());
+    }
+    let target=base.join(name);
+    if target.symlink_metadata().is_ok(){return Err("Bu klasör zaten var. Mevcut projeyi açın.".into())}
+    if let Some(remote)=url{
+        if !remote.starts_with("https://")||remote.contains(['@','?','#','\\'])||remote.chars().any(char::is_whitespace) {
+            return Err("Kimlik bilgisi içermeyen bir HTTPS depo adresi girin.".into());
+        }
+        let git=providers::binary("Git").ok_or("Git bulunamadı.")?;
+        let result=Command::new(git).current_dir(&base).env("GIT_TERMINAL_PROMPT","0")
+            .args(["-c","credential.interactive=never","-c","protocol.allow=never","-c","protocol.https.allow=always",
+                   "clone","--depth","1","--single-branch","--",remote,name])
+            .creation_flags(providers::HIDDEN).output().map_err(err)?;
+        if !result.status.success(){return Err("Depo alınamadı. Adresi ve erişim izninizi kontrol edin.".into())}
+    }else{fs::create_dir(&target).map_err(err)?}
+    Path::new(parent).join(name).into_os_string().into_string().map_err(|_|"Geçersiz klasör yolu.".into())
+}
+
+pub fn dispatch(action:&str,data:Value)->Result<Value>{
+    if action=="art" {return Ok(json!(include_str!("../ui/knight.txt")))}
+    let mut db=open()?;
+    let id=data["id"].as_u64().unwrap_or(0);
+    match action {
+        "load"=>snapshot(&db),
+        "repositories"=>{
+            let cfg=Config::read(&db)?;
+            Ok(json!(crate::scope::repositories(Path::new(&cfg.project(id)?.path))?))
+        }
+        "save"=>{
+            let cfg:Config=serde_json::from_value(data).map_err(err)?;
+            cfg.save(&mut db)?;
+            snapshot(&db)
+        }
+        "pick"=>Ok(json!(providers::powershell(
+            r#"[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+               Add-Type -AssemblyName System.Windows.Forms
+               $picker=New-Object System.Windows.Forms.FolderBrowserDialog
+               $picker.ShowNewFolderButton=$false
+               if($picker.ShowDialog() -eq 'OK'){$picker.SelectedPath}
+               $picker.Dispose()"#)?)),
+        "folder"=>Ok(json!(new_folder(data["path"].as_str().unwrap_or(""),data["name"].as_str().unwrap_or(""),data["url"].as_str())?)),
+        "terminal"=>{
+            let cfg=Config::read(&db)?;
+            let project=cfg.project(data["project"].as_u64().ok_or("Proje seçin.")?)?;
+            providers::interactive(cfg.profile(id)?,Some(project),data["model"].as_str().unwrap_or(""))?;
+            Ok(Value::Null)
+        }
+        "login"|"refresh"=>{
+            let cfg=Config::read(&db)?;
+            let p=cfg.profile(id)?;
+            let login=action=="login";
+            if login {
+                if active_runs(&db)?.iter().any(|(_,a)|*a==id) {
+                    return Err("Oturumu değiştirmeden önce bu profilin görevini bitirin.".into());
+                }
+                providers::interactive(p,None,"")?;
+            }
+            let quota=providers::refresh(&db,p);
+            jobs::update_quota(&mut db,id,quota,login)?;
+            snapshot(&db)
+        }
+        "run"=>jobs::run(&mut db,serde_json::from_value(data).map_err(err)?,false),
+        "stop"=>jobs::cancel(&db,0,id),
+        "status"=>jobs::status(&db,0),
+        _=>Err("Desteklenmeyen işlem.".into())
+    }
+}

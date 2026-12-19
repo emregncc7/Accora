@@ -1,0 +1,653 @@
+use crate::{commands, data::*, jobs::{self, Request}, providers::{codex_quota, Reply}};
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::{env, path::Path};
+
+fn memory() -> Connection {
+    database(Path::new(":memory:")).unwrap()
+}
+
+#[test]
+fn closing_a_managed_job_ends_its_process() {
+    use std::{os::windows::process::CommandExt, process::{Command, Stdio}};
+    let mut cmd = Command::new(crate::providers::system("cmd.exe"));
+    cmd.args(["/d", "/q"]).creation_flags(crate::providers::HIDDEN)
+        .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+    let (owner, mut child) = crate::process::spawn(&mut cmd).unwrap();
+    assert!(child.try_wait().unwrap().is_none());
+    drop(owner);
+    for _ in 0..100 {
+        if child.try_wait().unwrap().is_some() { return; }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let _ = child.kill();
+    panic!("Windows job did not stop its process");
+}
+
+fn account(id: u64, used: f64, hours: u64) -> Profile {
+    let t = now();
+    Profile {
+        id, provider: "Codex".into(), name: format!("worker{id}"), automatic: true,
+        quota: Quota {
+            observed: t,
+            short: Some(Limit { used: 20., reset: t + 3600 }),
+            weekly: Some(Limit { used, reset: t + hours * 3600 }),
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+fn config() -> Config {
+    Config {
+        profiles: vec![account(1, 50., 3), account(2, 65., 48), account(3, 45., 48)],
+        projects: vec![Project {
+            id: 4, name: "Sample Lab".into(),
+            path: env::current_dir().unwrap().display().to_string(),
+            roles: vec![Role { name: "Geliştirici".into(), provider: "Codex".into(),
+                               profile: 2, model: "test".into() }],
+            ..Default::default()
+        }],
+        next: 5,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn tools_are_restricted_before_launch() {
+    use std::process::Command;
+    let mut cmd=Command::new("codex");
+    crate::providers::restrict_tools(&mut cmd,"Codex",false,false).unwrap();
+    let args:Vec<_>=cmd.get_args().map(|v|v.to_str().unwrap()).collect();
+    for feature in ["shell_tool","apps","hooks","plugins","multi_agent","multi_agent_v2","code_mode"] {
+        assert!(args.windows(2).any(|a|a==["--disable",feature]));
+    }
+    assert!(args.contains(&"mcp_servers={}"));
+    assert!(!args.iter().any(|arg|arg.starts_with("service_tier")));
+    assert!(crate::providers::restrict_tools(&mut cmd,"DeepSeek",false,false).is_err());
+    let mut agy=Command::new("agy");
+    crate::providers::restrict_tools(&mut agy,"Gemini",false,true).unwrap();
+    let args:Vec<_>=agy.get_args().map(|v|v.to_str().unwrap()).collect();
+    assert!(args.windows(2).any(|v|v==["--mode","plan"]));
+    let settings:Value=serde_json::from_str(args[args.iter().position(|a|*a=="--settings").unwrap()+1]).unwrap();
+    assert!(args.windows(2).any(|v|v==["--agent","accora-quick"]));
+    for rule in ["command(*)","mcp(*)","unsandboxed(*)","write_file(*)","read_file(*)"]{
+        assert!(settings["permissions"]["deny"].as_array().unwrap().contains(&json!(rule)));
+    }
+    for (quick,external) in [(false,false),(false,true),(true,false),(true,true)] {
+        let mut cmd=Command::new("claude");
+        crate::providers::restrict_tools(&mut cmd,"Claude",false,quick).unwrap();
+        crate::providers::claude_task(&mut cmd,quick,external,"");
+        let args:Vec<_>=cmd.get_args().map(|v|v.to_str().unwrap()).collect();
+        for flag in ["--restricted","--strict-mcp-config","--disable-slash-commands","dontAsk"]{
+            assert!(args.contains(&flag));
+        }
+        let tools=if quick {""}else{"Read,Glob,Grep"};
+        assert!(args.windows(2).any(|a|a==["--tools",tools]));
+        assert_eq!(args.contains(&"--no-session-persistence"),quick||external);
+        assert_eq!(args.contains(&"--system-prompt"),quick);
+    }
+}
+
+#[test]
+fn google_quota_uses_only_gemini_buckets(){
+    let db=memory();
+    let mut data=json!({"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+        {"buckets":[{"id":"gemini-weekly","remaining_fraction":0.25,"reset_time":"2099-11-10T10:00:00Z"},
+                    {"id":"gemini-5h","remaining_fraction":1.0}]},
+        {"buckets":[{"id":"3p-weekly","remaining_fraction":1.0}]}
+    ]}}});
+    let mut c=config();
+    let p=&mut c.profiles[0];
+    p.provider="Gemini".into();
+    p.quota=crate::providers::gemini_quota(&db,&data).unwrap();
+    assert_eq!(p.quota.short.as_ref().unwrap().used,0.);
+    assert_eq!(p.quota.weekly.as_ref().unwrap().used,75.);
+    assert_eq!(recommend(&c,4,"Gemini",&[],now()).unwrap().id,1);
+    data["command"]["data"]["groups"][0]["buckets"][1]["remaining_fraction"]=json!(1.1);
+    c.profiles[0].quota=crate::providers::gemini_quota(&db,&data).unwrap();
+    assert!(recommend(&c,4,"Gemini",&[],now()).is_none());
+    data["command"]["data"]["groups"][0]["buckets"][0]["reset_time"]=json!("2000-01-01T00:00:00Z");
+    assert!(crate::providers::gemini_quota(&db,&data).is_err());
+}
+
+#[test]
+fn google_stream_counts_cache_once(){
+    let mut r=Reply::default();
+    r.parse(&json!({"event":"result","result":{"status":"SUCCESS","response":"ok","conversation_id":"ab12",
+        "usage":{"input_tokens":101,"cache_read_tokens":80,"output_tokens":10}}}));
+    assert_eq!((r.input,r.cache_read,r.output,r.tokens()),(101,80,10,111));
+    assert_eq!((r.text.as_str(),r.session.as_str()),("ok","ab12"));
+    r.parse(&json!({"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":22480,
+        "output_tokens":7249,"cache_read_tokens":29625,"thinking_tokens":6582}}}));
+    assert_eq!((r.input,r.cache_read,r.thinking,r.tokens()),(22480,29625,6582,29729));
+    r.parse(&json!({"event":"result","result":{"status":"SUCCESS","usage":{"input_tokens":10,
+        "output_tokens":5,"cache_read_tokens":25,"thinking_tokens":2,"total_tokens":40}}}));
+    assert_eq!(r.tokens(),40);
+}
+
+#[test]
+fn budget_counts_completed_steps_once_and_blocks_large_requests(){
+    let step=|id,state|json!({"event":"step_update","step_update":{"step_index":id,"state":state,
+        "usage":{"input_tokens":30,"output_tokens":20,"total_tokens":50}}});
+    let mut meter=crate::providers::Meter::default();
+    assert!(!meter.reached(&step(1,"RUNNING"),50));
+    assert!(!meter.reached(&step(1,"DONE"),100));
+    assert!(!meter.reached(&step(1,"DONE"),100));
+    assert!(meter.reached(&step(2,"DONE"),100));
+    let mut db=memory();
+    config().write(&db).unwrap();
+    let mut task=Request{project:4,profile:1,prompt:"test".into(),budget:3,..Default::default()};
+    assert!(jobs::run(&mut db,task,false).unwrap_err().contains("bütçesi"));
+    task=Request{project:4,profile:2,manager:1,prompt:"test".into(),budget:7,..Default::default()};
+    assert!(jobs::run(&mut db,task,false).unwrap_err().contains("bütçesi"));
+    assert_eq!(jobs::status(&db,4).unwrap(),json!([]));
+}
+
+#[test]
+fn selected_source_never_falls_back_to_repo_access(){
+    let mut task=Request{profile:1,..Default::default()};
+    let args=["--effort","low","--budget","12000","--focus","src/main.rs:1-3","worker","--budget","9"].map(String::from);
+    let tail=commands::task_options(&args,&mut task).unwrap();
+    assert_eq!(tail,["worker","--budget","9"]);
+    assert!(task.isolated() && task.budget==12000);
+    let mut cfg=config();
+    let valid=|c:&Config,t:&Request|jobs::choose(c,&c.projects[0],t,&[]).is_ok();
+    assert!(!valid(&cfg,&task));
+    cfg.profiles[0].provider="Gemini".into();
+    assert!(valid(&cfg,&task));
+    task.effort="--agent".into();
+    assert!(!valid(&cfg,&task));
+    let root=env::current_dir().unwrap();
+    let text=crate::scope::excerpts(&root,&task.focus).unwrap();
+    assert!(text.contains("3 mod commands;") && !text.contains("mod data;"));
+    for item in ["../outside.rs:1-2","C:/x.py:foo",".env:1-3","src/main.rs:1-1001","src/main.rs:999-1000","src/main.rs:main"]{
+        assert!(crate::scope::excerpts(&root,&[item.into()]).is_err());
+    }
+}
+
+#[test]
+fn fast_is_opt_in_and_keeps_restrictions(){
+    let old:Profile=serde_json::from_value(json!({"provider":"Claude"})).unwrap();
+    assert!(!old.fast);
+    for provider in ["Claude","Codex"] {
+        let mut cmd=std::process::Command::new("test");
+        crate::providers::restrict_tools(&mut cmd,provider,true,false).unwrap();
+        let args:Vec<_>=cmd.get_args().map(|s|s.to_str().unwrap()).collect();
+        if provider=="Claude" {
+            assert!(args.contains(&"--restricted"));
+            let cfg:Value=serde_json::from_str(args[args.iter().position(|a|*a=="--settings").unwrap()+1]).unwrap();
+            assert_eq!(cfg["fastMode"],true);
+            assert_eq!(cfg["disableAllHooks"],true);
+        }else{
+            assert!(args.contains(&"service_tier=\"fast\""));
+            assert!(args.contains(&"shell_tool"));
+        }
+    }
+}
+
+#[test]
+fn local_math_requires_an_exact_safe_expression(){
+    for (prompt,value) in [(" 17 × 23 ","391"),("27 / 3","9"),("5--2","7"),("8+9?","17")]{
+        assert_eq!(jobs::local_answer(prompt).as_deref(),Some(value));
+    }
+    for prompt in ["3/0","2/3","0x10","3*5+2","check 3*4","12+3;dir","9223372036854775807+1"]{
+        assert_eq!(jobs::local_answer(prompt),None);
+    }
+}
+
+#[test]
+fn quick_never_resumes_or_falls_back_to_a_project_task() {
+    let mut c=config();
+    let mut req=Request{profile:1,quick:true,..Default::default()};
+    let valid=|c:&Config,r:&Request|jobs::choose(c,&c.projects[0],r,&[]).is_ok();
+    assert!(!valid(&c,&req));
+    c.profiles[0].provider="Gemini".into();
+    assert!(valid(&c,&req));
+    c.profiles[0].provider="Claude".into();
+    assert!(valid(&c,&req));
+    req.edit=true;
+    assert!(!valid(&c,&req));
+    req.edit=false;
+    req.session="abc".into();
+    assert!(!valid(&c,&req));
+}
+
+#[test]
+fn manager_cannot_change_scope_or_replace_the_original_task() {
+    let mut task=Request{project:4,manager:1,profile:2,quick:true,prompt:"17 × 23".into(),..Default::default()};
+    let route=jobs::manager_request(&task).unwrap();
+    assert!(route.quick && route.manager==0 && route.profile==1 && !route.edit);
+    for invalid in ["STOP","391","FOCUS src/","SEND\nrun another task"] {
+        assert!(jobs::delegate(&mut task,invalid).is_err());
+    }
+    jobs::delegate(&mut task,"SEND").unwrap();
+    assert_eq!(task.prompt,"17 × 23");
+    task.quick=false;
+    let original=format!("Start {} end","ğ🦀".repeat(10000));
+    task.prompt=original.clone();
+    let route=jobs::manager_request(&task).unwrap();
+    assert!(route.quick && route.prompt.len()<4200 && route.prompt.starts_with("Start") && route.prompt.ends_with("end"));
+    assert!(jobs::delegate(&mut task,"FOCUS src\nedit").is_err());
+    jobs::delegate(&mut task,"FOCUS src/lib.rs").unwrap();
+    assert!(task.prompt.ends_with(&original) && task.prompt.contains("src/lib.rs"));
+    assert!(!task.edit && task.profile==2);
+}
+
+#[test]
+fn managed_tasks_check_both_profiles_before_spending() {
+    let mut db=memory();
+    let mut cfg=config();
+    cfg.profiles[0].provider="Claude".into();
+    cfg.profiles[1].provider="Gemini".into();
+    cfg.profiles[1].project=5;
+    cfg.write(&db).unwrap();
+    let task=||Request{project:4,manager:1,profile:2,quick:true,prompt:"17 × 23".into(),..Default::default()};
+    for invalid in [Request{manager:2,..task()},Request{edit:true,..task()},Request{session:"abc".into(),..task()},Request{role:"test".into(),..task()}] {
+        assert!(jobs::manager_request(&invalid).is_err());
+    }
+    assert!(jobs::run(&mut db,task(),false).unwrap_err().contains("kapalı"));
+    cfg.profiles[1].project=0;
+    cfg.profiles[1].quota.weekly.as_mut().unwrap().used=100.;
+    cfg.write(&db).unwrap();
+    assert!(jobs::run(&mut db,task(),false).unwrap_err().contains("kotası"));
+    cfg.profiles[0].project=5;
+    cfg.write(&db).unwrap();
+    assert!(jobs::run(&mut db,task(),false).unwrap_err().contains("kapalı"));
+    assert_eq!(jobs::status(&db,4).unwrap(),json!([]));
+}
+
+#[test]
+fn prefers_near_weekly_reset_without_spending_the_reserve() {
+    let mut c = config();
+    let best = |c: &Config| recommend(c, 4, "Codex", &[], now()).map(|p| p.id);
+    assert_eq!(best(&c), Some(1));
+    c.profiles[0].quota.short.as_mut().unwrap().used = 90.;
+    assert_eq!(best(&c), Some(3));
+    c.profiles[2].automatic = false;
+    assert_eq!(best(&c), Some(2));
+    c.profiles[1].project = 5;
+    assert_eq!(best(&c), None);
+}
+
+#[test]
+fn stale_expired_and_unknown_windows_are_never_guessed() {
+    let mut c = config();
+    c.profiles[0].quota.observed -= 901;
+    c.profiles[1].quota.short = None;
+    c.profiles[2].quota.weekly.as_mut().unwrap().reset = now();
+    assert!(recommend(&c, 4, "Codex", &[], now()).is_none());
+}
+
+#[test]
+fn pinned_means_no_fallback_even_when_busy_or_exhausted() {
+    let mut c = config();
+    let mut req = Request { role: "Geliştirici".into(), ..Default::default() };
+    let choose = |c: &Config, r: &Request, busy: &[(u64,u64)]| {
+        jobs::choose(c, &c.projects[0], r, busy).map(|(a,model)| (a.id,model))
+    };
+    assert_eq!(choose(&c, &req, &[]).unwrap(), (2, "test".into()));
+    assert!(choose(&c, &req, &[(4,2)]).is_err());
+    assert!(choose(&c, &req, &[(4,1),(4,3)]).is_err());
+    req.profile = 1;
+    assert!(choose(&c, &req, &[]).is_err());
+    req.profile = 0;
+    c.profiles[1].quota.weekly.as_mut().unwrap().used = 100.;
+    assert!(choose(&c, &req, &[]).is_err());
+    c.projects[0].roles[0].profile = 0;
+    req.profile = 3;
+    assert!(choose(&c, &req, &[]).is_err());
+}
+
+#[test]
+fn edit_requires_a_specific_codex_account_and_project_consent() {
+    let mut c = config();
+    let req = Request { profile: 1, edit: true, ..Default::default() };
+    let allowed = |c: &Config| jobs::choose(c, &c.projects[0], &req, &[]).is_ok();
+    assert!(!allowed(&c));
+    c.projects[0].allow_edits = true;
+    assert!(allowed(&c));
+    c.profiles[0].provider = "Claude".into();
+    assert!(!allowed(&c));
+}
+
+#[test]
+fn project_and_master_permissions_both_required_including_nested_projects() {
+    let mut c = config();
+    let dir = env::current_dir().unwrap();
+    assert!(c.from_dir(&dir).is_err());
+    c.projects[0].external = true;
+    assert!(c.from_dir(&dir).is_err());
+    c.external = true;
+    assert_eq!(c.from_dir(&dir.join("src")).unwrap().id, 4);
+    c.projects.push(Project { id: 5, path: dir.join("src").display().to_string(), ..Default::default() });
+    assert!(c.from_dir(&dir.join("src")).is_err());
+    assert!(c.from_dir(dir.parent().unwrap()).is_err());
+    c.profiles[0].project = 5;
+    let req = Request { profile: 1, ..Default::default() };
+    assert!(jobs::choose(&c, &c.projects[0], &req, &[]).is_err());
+}
+
+#[test]
+fn sqlite_preserves_ids_and_rejects_stale_edits_and_duplicates() {
+    let mut db = memory();
+    let mut c = Config::default();
+    c.profiles.push(Profile { name: "sample-dev".into(), provider: "Codex".into(), ..Default::default() });
+    let mut saved = c.clone().save(&mut db).unwrap();
+    assert_eq!(saved.profiles[0].id, 1);
+    assert!(c.save(&mut db).is_err());
+    saved.profiles.push(Profile { name: " SAMPLE-DEV ".into(), provider: "Claude".into(), ..Default::default() });
+    assert!(saved.save(&mut db).is_err());
+    assert_eq!(Config::read(&db).unwrap().profiles.len(), 1);
+    assert!(same("İş", "iş"));
+}
+
+#[test]
+fn cache_tokens_are_counted_separately() {
+    let db = memory();
+    let mut r = Reply::default();
+    r.parse(&json!({"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":990,"output_tokens":10}}));
+    jobs::record(&db, 1, &r).unwrap();
+    r.parse(&json!({"type":"result","usage":{"input_tokens":5,"output_tokens":3,"cache_read_input_tokens":9,"cache_creation_input_tokens":7}}));
+    jobs::record(&db, 1, &r).unwrap();
+    assert_eq!(jobs::usage(&db, 1).unwrap(), json!({"input":15,"output":13,"read":999,"write":7}));
+    assert_eq!(jobs::usage(&db, 2).unwrap(), Value::Null);
+}
+
+#[test]
+fn only_known_quota_windows_are_displayed() {
+    let q = codex_quota(&json!({
+        "primary":{"windowDurationMins":10080,"usedPercent":50,"resetsAt":20000},
+        "secondary":{"windowDurationMins":300,"usedPercent":101,"resetsAt":123}
+    }));
+    assert_eq!(q.weekly.unwrap().used, 50.);
+    assert!(q.short.is_none());
+}
+
+#[test]
+fn cancellation_is_scoped_and_history_never_discards_live_jobs() {
+    let db = memory();
+    db.execute("INSERT INTO runs VALUES(1,4,1,'running',?1,?1)", [now()]).unwrap();
+    assert!(jobs::cancel(&db, 5, 1).is_err());
+    jobs::cancel(&db, 4, 1).unwrap();
+    trim(&db, 0).unwrap();
+    assert_eq!(jobs::status(&db, 4).unwrap()[0]["state"], "stopping");
+    assert_eq!(jobs::status(&db, 5).unwrap(), json!([]));
+}
+
+#[test]
+fn reject_folder_traversal_and_credential_urls_before_any_io() {
+    let base = env::current_dir().unwrap().display().to_string();
+    assert!(commands::new_folder(&base, "../elsewhere", None).is_err());
+    assert!(commands::new_folder(&base, "sample", Some("https://user:pass@host/repo")).is_err());
+    assert!(commands::new_folder(&base, "sample", Some("file:///x")).is_err());
+}
+
+#[test]
+fn claude_usage_distinguishes_zero_partial_and_absent_windows() {
+    use crate::providers::claude_quota;
+    let db = memory();
+    let data = json!({"rate_limits_available":true,"rate_limits":{
+        "five_hour":{"utilization":0,"resets_at":null},
+        "seven_day":{"utilization":45,"resets_at":"2099-12-22T06:00:00+03:00"}
+    }});
+    let q = claude_quota(&db, &data).unwrap();
+    assert_eq!(q.short.as_ref().unwrap().reset, 0);
+    let w = q.weekly.as_ref().unwrap();
+    assert_eq!(w.used, 45.);
+    let expected: u64 = db.query_row("SELECT unixepoch('2099-12-22 03:00:00')", [], |r|r.get(0)).unwrap();
+    assert_eq!(w.reset, expected);
+    let mut c = config();
+    c.profiles[0].provider = "Claude".into();
+    c.profiles[0].quota = q;
+    assert_eq!(recommend(&c,4,"Claude",&[],now()).unwrap().id, 1);
+    let partial = json!({"rate_limits":{"five_hour":null,"seven_day":{"utilization":1,"resets_at":"2099-12-22T03:00:00.000Z"}}});
+    let q = claude_quota(&db, &partial).unwrap();
+    assert!(q.short.is_none());
+    assert_eq!(q.weekly.unwrap().used, 1.);
+    for bad in [json!({"rate_limits":null}),json!({"rate_limits_available":false}),
+                json!({"rate_limits":{"five_hour":{"utilization":135,"resets_at":null}}}),
+                json!({"rate_limits":{"five_hour":{"utilization":23,"resets_at":"bad"}}})] {
+        assert!(claude_quota(&db, &bad).is_err());
+    }
+}
+
+#[test]
+fn four_teams_have_independent_homes_usage_and_failures() {
+    let mut db = memory();
+    let mut cfg = Config::default();
+    for id in 1..=4 {
+        let mut p = account(id, 0., 24);
+        p.provider = "Claude".into();
+        p.id = 0;
+        cfg.profiles.push(p);
+    }
+    let cfg = cfg.save(&mut db).unwrap();
+    let mut homes = std::collections::HashSet::new();
+    for p in &cfg.profiles {
+        assert!(homes.insert(p.home().unwrap()));
+        let q = account(p.id, 10.*p.id as f64, 24).quota;
+        jobs::update_quota(&mut db, p.id, Ok(q), true).unwrap();
+    }
+    jobs::update_quota(&mut db, 1, Err("timeout".into()), false).unwrap();
+    let updated = Config::read(&db).unwrap();
+    for p in &updated.profiles {
+        assert!(p.quota.checked>0);
+        assert_eq!(p.quota.weekly.as_ref().unwrap().used,10.*p.id as f64);
+        assert_eq!(p.quota.error.is_some(),p.id==1);
+    }
+    assert_ne!(recommend(&updated, 5,"Claude",&[],now()).unwrap().id,1);
+    jobs::update_quota(&mut db, 1, Err("new team".into()), true).unwrap();
+    let updated=Config::read(&db).unwrap();
+    assert!(updated.profile(1).unwrap().quota.weekly.is_none());
+    assert_eq!(updated.profile(4).unwrap().quota.weekly.as_ref().unwrap().used,40.);
+}
+
+
+// The hidden WebView has its own in-memory config and cannot invoke any provider.
+#[tauri::command]
+fn request(action: String, data: Value, app: tauri::AppHandle,
+           db: tauri::State<'_, std::sync::Mutex<Connection>>) -> Result<Value> {
+    match action.as_str() {
+        "art" => commands::dispatch("art", data),
+        "load" => commands::snapshot(&db.lock().unwrap()),
+        "save" => {
+            let config: Config = serde_json::from_value(data).map_err(err)?;
+            let mut conn = db.lock().unwrap();
+            config.save(&mut conn)?;
+            commands::snapshot(&conn)
+        }
+        "refresh"|"login" => {
+            let mut conn = db.lock().unwrap();
+            let id=data["id"].as_u64().unwrap();
+            let result=if id==3 {Err("Örnek hata".into())} else {Ok(account(id,10.*id as f64,24).quota)};
+            jobs::update_quota(&mut conn,id,result,action=="login")?;
+            let mut view=commands::snapshot(&conn)?;
+            view["tools"]=json!({"Codex":true,"Claude":true});
+            Ok(view)
+        }
+        "done" => {
+            if data != "ok" { eprintln!("UI: {data}"); }
+            app.exit(if data == "ok" { 0 } else { 1 });
+            Ok(Value::Null)
+        }
+        _ => Err(action)
+    }
+}
+
+#[test]
+#[ignore = "Runs a hidden Windows WebView2 window"]
+fn desktop_smoke() {
+    let mut context = tauri::generate_context!();
+    let window = &mut context.config_mut().app.windows[0];
+    window.visible = false;
+    window.incognito = true;
+    let app = tauri::Builder::default().any_thread()
+        .manage(std::sync::Mutex::new(memory()))
+        .invoke_handler(tauri::generate_handler![request])
+        .on_page_load(|view, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                view.eval(r#"
+                (async()=>{
+                    const el=s=>document.querySelector(s)
+                    const click=s=>el('[data-action="'+s+'"]').click()
+                    const wait=async fn=>{
+                        for(let n=0;n<100;n++){
+                            if(fn())return
+                            await new Promise(resolve=>setTimeout(resolve,50))
+                        }
+                        throw Error(document.body.innerText)
+                    }
+                    for(let n=0; !el('[data-action=demo]') && n<50; n++)
+                        await new Promise(resolve=>setTimeout(resolve,100))
+                    if(!el('[data-action=demo]')) throw Error(document.body.innerText)
+                    click('demo')
+                    if(document.querySelectorAll('button.item').length!==12) throw Error('overview')
+                    if(el('#rows').scrollWidth>el('#rows').clientWidth+1) throw Error('overflow')
+                    el('#query').value='sample-dev'
+                    el('#query').dispatchEvent(new Event('input'))
+                    if(document.querySelectorAll('button.item').length!==1) throw Error('filter')
+                    click('details')
+                    click('use')
+                    if(el('#direct').value!=='1'||!el('#log').innerText.includes('sample-dev')) throw Error('selection')
+                    if(el('h1').innerText!=='Sample Lab') throw Error('project')
+                    const codex=el('#direct').value
+                    const selectProfile=id=>{el('#direct').value=id;el('#direct').dispatchEvent(new Event('change'))}
+                    selectProfile('7')
+                    const key=context().key
+                    click('quick')
+                    if(key===context().key||!context().quick||!el('#log').innerText.includes('bağımsız'))throw Error('quick')
+                    click('quick')
+                    if(key!==context().key)throw Error('restore chat')
+                    selectProfile('11')
+                    click('quick')
+                    if(!context().quick||context().p.provider!=='Gemini')throw Error('Gemini quick')
+                    click('quick')
+                    el('#manager').value='7'
+                    el('#manager').dispatchEvent(new Event('change'))
+                    if(context().manager?.id!==7||context().quick||context().scope!=='auto'||el('#task-scope').hidden||!el('#log').innerText.includes('Sample lead → Sample review'))throw Error('manager')
+                    for(const value of ['text','economy','deep','auto']){
+                        el('#task-scope').value=value
+                        el('#task-scope').dispatchEvent(new Event('change'))
+                        if(!el('#focus-label').hidden || (value==='text'?!context().quick:context().scope!==value))throw Error('scope '+value)
+                    }
+                    el('#task-scope').value='manual'
+                    el('#task-scope').dispatchEvent(new Event('change'))
+                    if(context().quick||context().p.id!==11)throw Error('review')
+                    el('#effort').value='low'
+                    el('#budget').value='12000'
+                    el('#code-focus').value='src/a.py:run,1-5'
+                    el('#code-focus').dispatchEvent(new Event('input'))
+                    if(el('#focus-label').hidden||context().focus.length!==1||!el('#stats').innerText.includes('seçili kod'))throw Error('focused review')
+                    selectProfile(codex)
+                    if(context().manager||el('#manager').value!=='0')throw Error('reset manager')
+                    click('team')
+                    el('.role').click()
+                    click('close')
+                    click('profiles')
+                    click('add')
+                    el('[data-provider=Claude]').click()
+                    if(!el('#preview-brand').innerText.includes('Claude')) throw Error('provider')
+                    if(el('#fast').checked||el('#speed').hidden)throw Error('speed opt in')
+                    el('#fast').click()
+                    const login=el('#login')
+                    const help=()=>login.nextElementSibling
+                    const hint=()=>document.getElementById(login.getAttribute('aria-describedby'))
+                    if(login.disabled||help().textContent!=='?') throw Error('available provider help')
+                    help().focus()
+                    if(hint().hidden||hint().getBoundingClientRect().width<40) throw Error('keyboard help')
+                    help().dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))
+                    if(!hint().hidden) throw Error('dismiss help')
+                    state.tools.Claude=false
+                    el('[data-provider=Claude]').click()
+                    if(!login.disabled||help().textContent!=='!'||!help().classList.contains('warning')) throw Error('missing tool warning')
+                    help().dispatchEvent(new MouseEvent('mouseenter'))
+                    if(hint().hidden||!hint().textContent.includes('Claude Code CLI')) throw Error('Claude tooltip')
+                    login.parentElement.dispatchEvent(new MouseEvent('mouseleave'))
+                    if(!hint().hidden) throw Error('mouseleave')
+                    el('[data-provider=DeepSeek]').click()
+                    if(!el('#auto').disabled||!el('#tip-auto')||!hint().textContent.includes('DeepSeek')) throw Error('unsupported provider')
+                    el('[data-provider=Gemini]').click()
+                    if(!el('#speed').hidden||el('#fast').checked)throw Error('unsupported speed')
+                    if(login.disabled||el('#auto').disabled||!hint().textContent.includes('Antigravity')) throw Error('Google login')
+                    state.tools.Gemini=false
+                    el('[data-provider=Gemini]').click()
+                    if(!login.disabled||!hint().textContent.includes('agy.exe')||el('#auto').disabled)throw Error('Google setup')
+                    el('[data-provider=Codex]').click()
+                    if(login.disabled||help().textContent!=='?'||document.querySelectorAll('[id=tip-login]').length!==1||el('#tip-auto')) throw Error('stale help')
+                    click('settings')
+                    if(el('#external').checked) throw Error('external')
+                    click('leave')
+                    await wait(()=>el('#demo').hidden)
+                    click('settings')
+                    el('#language').value='en'
+                    el('#motion').checked=false
+                    click('save-settings')
+                    await wait(()=>document.documentElement.lang==='en')
+                    if(!document.body.classList.contains('still')||el('h1').textContent!=='Settings')throw Error('settings language')
+                    click('profiles')
+                    click('add')
+                    if(el('h1').textContent!=='Add profile'||el('#login').textContent!=='Save and sign in'||!el('#portrait canvas'))throw Error('english add')
+                    click('settings')
+                    for(const [lang,title,loginText] of [['es','Configuración','Guardar e iniciar sesión'],['de','Einstellungen','Speichern und anmelden'],['fr','Paramètres','Enregistrer et se connecter']]){
+                        el('#language').value=lang
+                        click('save-settings')
+                        await wait(()=>document.documentElement.lang===lang)
+                        if(el('h1').textContent!==title||el('#language').value!==lang)throw Error(lang+' settings')
+                        click('profiles')
+                        click('add')
+                        if(el('#login').textContent!==loginText)throw Error(lang+' sign in')
+                        click('settings')
+                        click('demo')
+                        if(document.querySelectorAll('button.item').length!==12||el('#rows').scrollWidth>el('#rows').clientWidth+1)throw Error(lang+' overview')
+                        click('leave')
+                        await wait(()=>el('#demo').hidden)
+                        click('settings')
+                    }
+                    el('#language').value='tr'
+                    el('#motion').checked=true
+                    click('save-settings')
+                    await wait(()=>document.documentElement.lang==='tr')
+                    click('home')
+                    click('add')
+                    if(document.body.classList.contains('still'))throw Error('motion')
+                    blink(el('#portrait canvas'))
+                    el('#name').value='sample-dev & <test>'
+                    el('#star').click()
+                    el('#save-profile').click()
+                    await wait(()=>el('button.management'))
+                    click('home')
+                    click('reload')
+                    await wait(()=>!el('[data-action=reload]').disabled)
+                    const saved=el('button.item.star')
+                    if(!saved||!saved.innerText.includes('sample-dev & <test>')||el('test')) throw Error('save and reload')
+                    click('details')
+                    click('edit')
+                    if(!el('#star').checked||el('#name').value!=='sample-dev & <test>') throw Error('edit')
+                    await save(c=>{
+                        for(let i=0;i<4;i++)c.profiles.push({provider:'Claude',name:'team '+i})
+                        c.profiles.push({provider:'DeepSeek',name:'offline'})
+                    })
+                    go('home')
+                    await queryQuota(2,true)
+                    if(!profile(2).quota.checked||profile(4).quota.checked)throw Error('first query')
+                    click('refresh-all')
+                    await wait(()=>!quotaBusy)
+                    if(cfg.profiles.some(p=>Boolean(p.quota.checked)!==supportsQuota(p)))throw Error('quota scope')
+                    if(!el('#issue-3')?.textContent.includes('Örnek hata')||!el('#issue-6')||el('#issue-4'))throw Error('missing explanations '+el('#rows').textContent)
+                    if(!el('[data-id="5"].item').textContent.includes('%50'))throw Error('other teams')
+                    if(el('#rows').scrollWidth>el('#rows').clientWidth+1)throw Error('quota overflow')
+                    details(2)
+                    if(!el('[data-action=refresh]').innerText.includes('Claude'))throw Error('individual refresh')
+                    return 'ok'
+                })().catch(e=>String(e)+' '+e.stack).then(data=>window.__TAURI__.core.invoke('request',{action:'done',data}))
+                "#).unwrap();
+            }
+        }).build(context).unwrap();
+    let handle = app.handle().clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(25));
+        handle.exit(2);
+    });
+    assert_eq!(app.run_return(|_,_| {}), 0);
+}

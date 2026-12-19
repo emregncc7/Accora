@@ -1,0 +1,24 @@
+[package]
+name = "accora"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "MIT"
+description = "Local AI profile and project manager"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+tauri = { version = "2", default-features = false, features = ["wry", "custom-protocol"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rusqlite = { version = "0.37", features = ["bundled"] }
+
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.release]
+strip = true
+incremental = false

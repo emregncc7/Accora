@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Accora</title>
+  <link rel="stylesheet" href="style.css">
+  <script defer src="languages.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <aside>
+    <header class="brand">
+      <svg viewBox="0 0 32 28" aria-hidden="true"><path fill="#60e9c7" d="M0 26 13 3Q16-2 19 3L32 26H23L16 12 9 26Z"/><path fill="#22ad96" d="M16 12 22 12 26 20H20Z"/></svg>
+      Accora
+    </header>
+    <nav id="nav"></nav>
+    <div id="settings-link"></div>
+  </aside>
+  <main>
+    <div id="demo" hidden>Örnek veriler · Gerçek hesaplara bağlanılmaz <button data-action="leave">Önizlemeden çık</button></div>
+    <section id="page"></section>
+  </main>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
