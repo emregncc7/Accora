@@ -13,10 +13,10 @@ Kişisel hesabını ve ekip hesaplarını aynı bilgisayarda yönet. Bir projeyi
 
 ## İlk kullanım
 
-GitHub’daki **Releases** bölümünden `accora-0.1.0-windows-x64.zip` ile `SHA256SUMS.txt` dosyalarını indir. Aşağıdaki PowerShell çıktısını güvenilir bir kaynaktan aldığın doğrulama listesindeki Windows satırıyla karşılaştır.
+GitHub’daki **Releases** bölümünden `accora-0.2.0-windows-x64.zip` ile `SHA256SUMS.txt` dosyalarını indir. Aşağıdaki PowerShell çıktısını güvenilir bir kaynaktan aldığın doğrulama listesindeki Windows satırıyla karşılaştır.
 
 ```powershell
-Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 ```
 
 Windows x64 ve Microsoft Edge WebView2 Runtime gerekir. Windows arşivini açıp uygulamayı çalıştır. Uygulama imzalanmamıştır. Dağıtımda hesap bilgisi yoktur. Aynı Windows kullanıcısı altında açarsan daha önce kaydettiğin yerel ayarlar görünür.
@@ -35,7 +35,7 @@ Windows x64 ve Microsoft Edge WebView2 Runtime gerekir. Windows arşivini açıp
 | Claude Code | Ayrı profil klasörleri, giriş, kota sorgusu, salt okunur sohbet ve terminal. Kota bilgisi CLI sürümüne ve planın sunduğu verilere bağlıdır |
 | Claude Desktop | Komut çalıştırabilen yerel oturumdan harici yönetim. Claude Code kurulumu bu kullanım için gerekli değildir |
 | Gemini | Antigravity CLI ile tek yerel Google hesabı, kota sorgusu, otomatik seçim ve salt okunur sohbet |
-| DeepSeek | Profil ve rol kaydı. Canlı sağlayıcı bağlantısı henüz yok |
+| DeepSeek | Windows `curl.exe` üzerinden isteğe bağlı ücretli API, oturumluk anahtar, bakiye ve doğrudan metin soruları |
 
 Araç varlığı oturum durumunu göstermez. Accora mevcut hesapları içe aktarmaz, eksik araçları kurmaz ve sağlayıcılar arasında mesaj taşımaz. Sağlayıcı sürümleri arasındaki farklılıklar giriş, kota okuma ve oturum sürdürme işlevlerini etkileyebilir.
 
@@ -49,7 +49,13 @@ Gemini için Google hesabıyla giriş yapılmış [Antigravity CLI](https://anti
 
 Codex için `account/rateLimits/read`, Claude Code için deneysel `get_usage` kontrol isteği kullanılır. Accora model mesajı göndermez ve oturum anahtarlarını okumaz. Claude sorgusunda araçlar kapalıdır. Telemetri ve hata raporlama ayrı ayrı kapatılır. Kuruluş ağ politikası sorguyu engelliyorsa değerler eksik kalabilir.
 
-**Sorgu** sütunu yerel saati gösterir. Kırmızı ünlem üzerine gelerek nedeni görebilirsin. Başarısız sorguda önceki başarılı ölçüm varsa korunur ve profil otomatik seçimden çıkar. Yeni bir girişte eski üyeliğin oranları kullanılmaz. `—` bilinmeyen bir değerdir. **%0 · Başlamadı** ise sağlayıcının açıkça sıfır kullanım ve henüz belirlenmemiş sıfırlama zamanı bildirdiğini gösterir.
+**Ölçüm** sütunu son başarılı ölçümün yerel saatini gösterir. Durum simgesinin üzerine gelerek açıklamayı görebilirsin. Başarısız sorguda önceki başarılı ölçüm varsa korunur ve profil otomatik seçimden çıkar. Yeni bir girişte eski üyeliğin oranları kullanılmaz. `—` bilinmeyen bir değerdir. **%0 · Başlamadı** ise sağlayıcının açıkça sıfır kullanım ve henüz belirlenmemiş sıfırlama zamanı bildirdiğini gösterir.
+
+### Kota durumları ve DeepSeek
+
+Yeşil son 15 dakikada ölçülen değeri, sarı eski ölçümü, kırmızı dolu kotayı veya sorgu hatasını, gri eksik veriyi belirtir. Genel bakış kullanılan yüzdeyi, ayrıntılar hem kullanılan hem kalan yüzdeyi gösterir. Geri sayım yereldir. İki ölçüm arasında başka uygulamalar kotayı tüketebilir. Görevden önce ilgili profillerin eski kotaları kontrol edilir. Otomatik rol kullanılabilir bir hesap bulduğunda arama durur.
+
+DeepSeek profilini kaydet ve profil ayrıntılarında [API anahtarını](https://platform.deepseek.com/) gir. Bağlantı sadece bakiyeyi sorgular. Bağlantıyı kesince veya Accora kapanınca anahtar unutulur. Ücretsiz sohbet [API kullanım ücretlerini](https://api-docs.deepseek.com/quick_start/pricing/) karşılamaz. Profili doğrudan seçip ücretli isteği ayrıca onayla. Yalnızca yazdığın mesaj gönderilir. Dosya, geçmiş, otomatik rol veya harici komut desteği yoktur. Varsayılan model `deepseek-flash`, diğer seçenek `deepseek-v4-pro`. Yanıt sınırı 1.024 token. Gerçek bakiyeli bir hesapla canlı test yapılmadı.
 
 ## Claude Desktop ile çalışma
 

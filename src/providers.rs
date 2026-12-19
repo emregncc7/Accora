@@ -175,7 +175,10 @@ fn window(v:&Value,frac:bool)->Option<Limit>{
     Some(Limit{used,reset})
 }
 
-pub fn codex_quota(v:&Value)->Quota {
+pub fn codex_quota(result:&Value)->Quota {
+    let v=if result["rateLimitsByLimitId"]["codex"].is_object(){
+        &result["rateLimitsByLimitId"]["codex"]
+    }else if result["rateLimits"].is_object(){&result["rateLimits"]}else{result};
     let mut q=Quota{observed:now(),..Quota::default()};
     for key in ["primary","secondary"] {
         let w=&v[key];
@@ -330,7 +333,7 @@ fn refresh_codex(p:&Profile)->Result<Quota>{
                     writeln!(input,"{}",json!({"method":"initialized","params":{}})).map_err(err)?;
                     writeln!(input,"{}",json!({"id":2,"method":"account/rateLimits/read","params":{}})).map_err(err)?;
                 }else if msg["id"]==2 {
-                    let q=codex_quota(&msg["result"]["rateLimits"]);
+                    let q=codex_quota(&msg["result"]);
                     if q.short.is_none() && q.weekly.is_none() {break}
                     return Ok(q)
                 }
@@ -496,6 +499,12 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
     if !p.permits(project.id){return Err("Bu profil projeye kapalı.".into())}
     folder(Path::new(&project.path))?;
     if session.len()>100 || !session.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-') || session.starts_with('-'){return Err("Oturum kimliği geçersiz.".into())}
+    if p.provider=="DeepSeek" {
+        if external || !request.quick || request.manager!=0 || !request.focus.is_empty() || request.edit || !session.is_empty() {
+            return Err("DeepSeek yalnızca doğrudan metin sorularını destekler.".into())
+        }
+        return crate::deepseek::ask(p.id,model,request,check)
+    }
     let mut cmd=command(p)?;
     let isolated=request.isolated();
     restrict_tools(&mut cmd, &p.provider,p.fast,isolated)?;

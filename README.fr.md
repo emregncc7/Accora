@@ -11,14 +11,14 @@ Accora regroupe vos comptes personnels et professionnels sur un PC Windows. Choi
 
 ## Prise en main
 
-1. Dans **Releases**, téléchargez `accora-0.1.0-windows-x64.zip` et `SHA256SUMS.txt`. Comparez le résultat de la commande avec une copie fiable des sommes de contrôle.
+1. Dans **Releases**, téléchargez `accora-0.2.0-windows-x64.zip` et `SHA256SUMS.txt`. Comparez le résultat de la commande avec une copie fiable des sommes de contrôle.
 2. Extrayez le ZIP et lancez `accora.exe`. Windows x64 et Microsoft Edge WebView2 sont requis. L’exécutable n’est pas signé.
 3. Dans **Ayarlar → Dil / Language**, choisissez **Français** et cliquez sur **Kaydet**. Certains messages du terminal et des fournisseurs restent dans leur langue d’origine.
 4. Cliquez sur **Ajouter un profil** et donnez un nom unique au compte. **Enregistrer et se connecter** ouvre la fenêtre du fournisseur.
 5. Dans **Projets → +**, ouvrez un dossier existant, créez un sous-dossier vide ou clonez un dépôt Git via HTTPS.
 
 ```powershell
-Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 ```
 
 ## Comptes et outils
@@ -28,9 +28,13 @@ Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
 | Codex | `codex.exe` | Quotas, analyse et modification sur autorisation explicite |
 | Claude | `claude.exe` | Quotas, analyse et gestionnaire facultatif |
 | Gemini | `agy.exe` | Une session Google locale partagée, quotas et analyse |
-| DeepSeek | – | Enregistrement du profil uniquement |
+| DeepSeek | Windows `curl.exe` | API payante, solde et questions directes en texte |
 
 Accora n’installe aucun outil. La sélection automatique exige des mesures récentes des quotas sur cinq heures et sur une semaine. Un compte épinglé reste affecté à son rôle même si son quota est épuisé. Le mode Fast peut augmenter la consommation.
+
+Le vert indique une mesure des 15 dernières minutes, le jaune une mesure ancienne, le rouge un quota épuisé ou une erreur et le gris des données manquantes. Avant la tâche, Accora vérifie les mesures périmées des comptes concernés.
+
+Enregistrez un profil DeepSeek et associez une clé API pour cette session dans les détails. Le chat gratuit ne couvre pas [les frais de l’API](https://api-docs.deepseek.com/quick_start/pricing/). Confirmez chaque message payant. Seul le texte actuel est envoyé, sans fichier ni historique. Tests hors ligne uniquement.
 
 ## Analyser du code
 

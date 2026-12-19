@@ -11,14 +11,14 @@ Accora reúne tus cuentas personales y de equipo en un PC con Windows. Elige un 
 
 ## Primeros pasos
 
-1. Descarga `accora-0.1.0-windows-x64.zip` y `SHA256SUMS.txt` desde **Releases**. Compara el resultado del comando con una copia de confianza de las sumas de verificación.
+1. Descarga `accora-0.2.0-windows-x64.zip` y `SHA256SUMS.txt` desde **Releases**. Compara el resultado del comando con una copia de confianza de las sumas de verificación.
 2. Extrae el ZIP y abre `accora.exe`. Necesitas Windows x64 y Microsoft Edge WebView2. El ejecutable no tiene firma digital.
 3. En **Ayarlar → Dil / Language**, elige **Español** y pulsa **Kaydet**. Algunos mensajes de la consola y de los proveedores mantienen su idioma original.
 4. Pulsa **Añadir perfil** y dale un nombre único a la cuenta. **Guardar e iniciar sesión** abre la ventana del proveedor.
 5. En **Proyectos → +**, abre una carpeta existente, crea una subcarpeta vacía o clona un repositorio Git por HTTPS.
 
 ```powershell
-Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 ```
 
 ## Cuentas y herramientas
@@ -28,9 +28,13 @@ Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
 | Codex | `codex.exe` | Cuotas, revisión y edición con permiso explícito |
 | Claude | `claude.exe` | Cuotas, revisión y gestor opcional |
 | Gemini | `agy.exe` | Una sesión local compartida de Google, cuotas y revisión |
-| DeepSeek | – | Solo registro del perfil |
+| DeepSeek | Windows `curl.exe` | API de pago, saldo y preguntas de texto directas |
 
 Accora no instala herramientas. La selección automática requiere cuotas recientes de cinco horas y semanal. Una cuenta fijada a un rol se mantiene aunque se agote su cuota. El modo Fast puede aumentar el consumo.
+
+El verde indica una medición de los últimos 15 minutos, el amarillo una antigua, el rojo una cuota agotada o un error y el gris la falta de datos. Antes de la tarea, Accora comprueba las cuotas desactualizadas de las cuentas implicadas.
+
+Guarda un perfil de DeepSeek y conecta una clave de API para esta sesión en los detalles. El chat gratuito no cubre [los cargos de API](https://api-docs.deepseek.com/quick_start/pricing/). Confirma cada mensaje de pago. Solo se envía el texto actual, sin archivos ni historial. Pruebas sin conexión únicamente.
 
 ## Revisar código
 

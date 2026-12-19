@@ -84,8 +84,9 @@ pub fn cli(args:&[String])->Result<Value>{
             let p=accessible().find(|p|same(&p.name,&args[1])).ok_or("Bu projede böyle bir profil yok.")?;
             if active_runs(&db)?.iter().any(|(_,id)|*id==p.id){return Err("Profil şu an çalışıyor.".into())}
             let quota=providers::refresh(&db,p);
-            jobs::update_quota(&mut db,p.id,quota.clone(),false)?;
-            Ok(json!({"name":p.name,"quota":quota?}))
+            let saved=jobs::update_quota(&mut db,p.id,quota,false)?;
+            if let Some(message)=saved.error {return Err(message)}
+            Ok(json!({"name":p.name,"quota":saved}))
         }
         "status"=>jobs::status(&db,project.id),
         "stop" if args.len()==2=>jobs::cancel(&db,project.id,args[1].parse().map_err(err)?),
@@ -108,7 +109,7 @@ pub(crate) fn snapshot(db:&rusqlite::Connection)->Result<Value>{
             }
         }
     }
-    Ok(json!({"config":cfg,"tools":tools,"counts":counts,"suggestions":suggestions,
+    Ok(json!({"deepseek":crate::deepseek::balances(&cfg),"config":cfg,"tools":tools,"counts":counts,"suggestions":suggestions,
               "runs":jobs::status(db,0)?,"exe":env::current_exe().map_err(err)?}))
 }
 
@@ -140,6 +141,11 @@ pub fn dispatch(action:&str,data:Value)->Result<Value>{
     let id=data["id"].as_u64().unwrap_or(0);
     match action {
         "load"=>snapshot(&db),
+        "deep-connect"|"deep-balance"|"deep-disconnect"=>{
+            let cfg=Config::read(&db)?;
+            crate::deepseek::session(cfg.profile(id)?,action,&data)?;
+            snapshot(&db)
+        }
         "repositories"=>{
             let cfg=Config::read(&db)?;
             Ok(json!(crate::scope::repositories(Path::new(&cfg.project(id)?.path))?))
@@ -175,6 +181,12 @@ pub fn dispatch(action:&str,data:Value)->Result<Value>{
             }
             let quota=providers::refresh(&db,p);
             jobs::update_quota(&mut db,id,quota,login)?;
+            snapshot(&db)
+        }
+        "role-quotas"=>{
+            let role=data["role"].as_str().ok_or("Rol bulunamadı.")?.to_string();
+            if role.is_empty(){return Err("Rol bulunamadı.".into())}
+            jobs::prepare_quotas(&mut db,&Request{project:id,role,..Default::default()},false,providers::refresh)?;
             snapshot(&db)
         }
         "run"=>jobs::run(&mut db,serde_json::from_value(data).map_err(err)?,false),

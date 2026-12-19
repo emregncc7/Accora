@@ -79,7 +79,10 @@ button.item:hover:not(:disabled){border-color:#323842;background:#192126}
 .item .row{gap:7px}
 .item .number,.number{text-align:right;font-variant-numeric:tabular-nums}
 .item .tiny{font-size:11px;text-align:right;white-space:nowrap;color:var(--muted)}
-.stamp{display:inline-flex;justify-content:flex-end;gap:6px;align-items:center;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.q-current{color:var(--mint)}.q-blocked{color:var(--red)}.q-old{color:var(--amber)}.q-unknown{color:var(--muted)}
+.q-icon{display:inline-grid;place-items:center;flex:none;width:15px;height:15px;font:700 13px/1 "Segoe UI",sans-serif;cursor:help}
+.q-icon.q-blocked{border:1px solid currentColor;border-radius:50%}
+.stamp{white-space:nowrap;display:inline-flex;justify-content:flex-end;gap:6px;align-items:center;font-size:12px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .labels .stamp{font-size:inherit;color:inherit}
 span.help-mark{display:inline-grid;place-items:center;border:1px solid #ff6675;width:16px;height:16px;font-size:12px}
 .provider{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
@@ -87,6 +90,7 @@ span.help-mark{display:inline-grid;place-items:center;border:1px solid #ff6675;w
 .quota{display:grid;align-items:center;grid-template-columns:minmax(16px,1fr) 36px 64px;gap:5px;font-variant-numeric:tabular-nums;font-size:13px}
 .track{background:#313944;border-radius:4px;height:7px;overflow:hidden}
 .track>i{display:block;background:var(--meter);height:100%;border-radius:4px}
+.legend+.legend{border:0;padding-top:0}
 .legend{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;color:var(--muted);font-size:12px;border-top:1px solid var(--edge);padding:11px 16px}
 .blank{display:flex;flex:1;min-height:260px;align-items:center;justify-content:center;text-align:center;gap:14px;flex-direction:column;padding:26px}
 .blank p{color:var(--muted);max-width:47ch}

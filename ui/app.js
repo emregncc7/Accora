@@ -98,6 +98,9 @@ window.addEventListener('resize',hideHelp)
 function localizedError(error){
   if(locale()==='tr')return String(error)
   const messages={
+    'DeepSeek API yanıt vermedi. Anahtarı, bakiyeyi ve bağlantıyı kontrol edin.':'DeepSeek API request failed. Check the key, balance and connection.',
+    'DeepSeek API anahtarını bu oturum için bağlayın.':'Connect a DeepSeek API key for this session.',
+    'DeepSeek yalnızca doğrudan metin sorularını destekler.':'Select DeepSeek directly for text-only questions.',
     'Her profil için benzersiz bir ad seçin.':'Choose a unique profile name.',
     'Profil adı veya sağlayıcı geçersiz.':'Invalid profile name or provider.',
     'Bu klasör zaten kayıtlı.':'This folder is already registered.',
@@ -211,6 +214,7 @@ function render(){
   else if(page==='add') profileForm()
   else overview()
   drawArt()
+  scheduleQuotaClock()
 }
 function go(key,id=0,account=0){
   dialogs.close()
@@ -232,22 +236,65 @@ const supportsQuota = p => ['Codex','Claude','Gemini'].includes(p.provider)
 const fullTime = seconds => new Date(seconds*1000).toLocaleString(locale())
 let quotaBusy=false
 function quotaIssue(p){
+  if(p.provider==='DeepSeek')return state.deepseek?.[p.id]?tr('DeepSeek · Ücretli API','DeepSeek · Paid API'):availability(p.provider)
   if(!supportsQuota(p))return tr('Bu sağlayıcının kota sorgusu henüz desteklenmiyor.','This provider does not yet support quota checks.')
   const q=p.quota
   if(q.error)return localizedError(q.error)+(q.observed?tr(' Son başarılı ölçüm ',' Last successful measurement ')+fullTime(q.observed)+'.':'')
   if(!state.tools[p.provider])return availability(p.provider)
   if(!q.observed)return tr('Henüz ölçüm yok. Oturum açtıktan sonra kotayı yenile.','No measurements yet. Refresh quotas after signing in.')
+  if(q.observed>unix()+900)return tr('Ölçüm zamanı gelecekte görünüyor. Sistem saatini kontrol edip kotaları yenile.','The timestamp is in the future. Check the system clock and refresh quotas.')
   if(!q.short||!q.weekly)return tr('Sağlayıcı yalnızca bir kota bildirdi. Diğer kota bilinmiyor.','The provider returned only one quota. The other is unknown.')
   if([q.short,q.weekly].some(w=>w.reset && w.reset<=unix()))return tr('Sıfırlanma zamanı geçti. Yeni kotayı öğrenmek için yenile.','The reset time has passed. Refresh to check the current quota.')
+  if(unix()-q.observed>900)return tr('Ölçüm 15 dakikadan eski. Otomatik seçim için kotaları yenile.','This measurement is over 15 minutes old. Refresh quotas for automatic selection.')
   return ''
 }
-function stamp(p){
-  const q=p.quota, issue=quotaIssue(p), time=q.checked||q.observed
-  const hour=time?new Date(time*1000).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit'}):'—'
-  const label=q.checked?tr('Son sorgu','Last check'):tr('Son ölçüm','Last measurement')
-  const warning=issue?`<span class="help-mark warning">!</span><span class="help-tip" id="issue-${p.id}" role="tooltip" hidden>${esc(issue)}</span>`:''
-  return `<span class="stamp">${warning}<span title="${time?label+' '+fullTime(time):tr('Sorgu yok','No checks')}">${hour}</span></span>`
+function quotaStatus(p,t=unix()){
+  const q=p.quota, windows=[q.short,q.weekly].filter(Boolean)
+  if(!supportsQuota(p))return 'unknown'
+  if(q.error || windows.some(w=>w.used>=100 && w.reset>t))return 'blocked'
+  if(!state.tools[p.provider]||!q.observed||windows.length!==2)return 'unknown'
+  if(Math.abs(t-q.observed)>900||windows.some(w=>w.reset && w.reset<=t))return 'old'
+  return 'current'
 }
+function quotaLegend(){
+  return [['current',tr('Güncel','Current')],['old',tr('Eski','Outdated')],['blocked',tr('Dolu veya hata','Full or failed')],['unknown',tr('Veri yok','Unavailable')]]
+    .map(([status,label])=>`<span class="q-${status}">● ${label}</span>`).join('　')
+}
+function stamp(p){
+  const q=p.quota, status=quotaStatus(p), time=q.observed
+  const issue=status==='blocked'&&!q.error?tr('Kota dolu.','Quota reached.'):quotaIssue(p)
+  const hour=time?new Date(time*1000).toLocaleTimeString(locale(),{hour:'2-digit',minute:'2-digit',hourCycle:'h23'}):'—'
+  const label=tr('Son ölçüm','Last measurement')
+  const mark={current:'✓',blocked:'!',old:'◷',unknown:'–'}[status]
+  const warning=`<span class="q-icon q-${status}" title="${status==='current'?tr('Son 15 dakikada ölçüldü','Measured within 15 minutes'):''}">${mark}</span>`+(issue?`<span class="help-tip" id="issue-${p.id}" role="tooltip" hidden>${esc(issue)}</span>`:'')
+  return `<span class="stamp">${warning}<span title="${time?label+' '+fullTime(time):esc(issue)}">${hour}</span></span>`
+}
+// Only advance the local presentation. Never contact providers on a timer.
+let quotaTimer
+function scheduleQuotaClock(){
+  clearTimeout(quotaTimer)
+  if(document.hidden||!$('rows'))return
+  const now=unix()
+  let delay=Infinity
+  for(const {quota:q} of cfg.profiles){
+    if(q.observed+901>now)delay=Math.min(delay,q.observed+901-now)
+    for(const w of [q.short,q.weekly]){
+      if(w?.reset>now)delay=Math.min(delay,w.reset-now,page==='home'||dialogs.open?60:Infinity)
+    }
+  }
+  if(Number.isFinite(delay))quotaTimer=setTimeout(tickQuotas,delay*1000)
+}
+function tickQuotas(){
+  if(!document.hidden && $('rows')){
+    const focused=document.activeElement?.closest('#rows button.item')?.dataset.id
+    rows()
+    if(focused)$('rows').querySelector(`button[data-id="${focused}"]`)?.focus({preventScroll:true})
+    const summary=dialogs.open && $('quota-summary')
+    if(summary && profile(summary.dataset.id) && supportsQuota(profile(summary.dataset.id)))summary.innerHTML=quotaSummary(profile(summary.dataset.id))
+  }
+  scheduleQuotaClock()
+}
+document.addEventListener('visibilitychange',tickQuotas)
 function quotaWarnings(){
   for(const tip of $('rows').querySelectorAll('.help-tip')){
     const row=tip.closest('button')
@@ -309,6 +356,7 @@ async function queryQuota(id=0,login=false){
   }finally{
     quotaBusy=false
     quotaButton()
+    scheduleQuotaClock()
   }
 }
 
@@ -319,8 +367,10 @@ function meter(limit){
   if(t<=0)return `<small>${tr('Yenile','Refresh')}</small>`
   const time=t>=86400?`${Math.floor(t/86400)}${tr(' gün ',' d ')}${Math.floor(t%86400/3600)}${tr(' sa',' h')}`:t>=3600?`${Math.floor(t/3600)}${tr(' sa ',' h ')}${Math.floor(t%3600/60)}${tr(' dk',' min')}`:`${Math.ceil(t/60)}${tr(' dk',' min')}`
   const pct=Math.round(limit.used)
+  const shown=limit.used>0 && pct===0?'&lt;1':limit.used<100 && pct===100?'&gt;99':pct
+  const exact=(limit.used/100).toLocaleString(locale(),{style:'percent',maximumFractionDigits:2})
   const color=pct>=90?'var(--red)':pct>=70?'var(--amber)':'var(--mint)'
-  return `<span class="quota" title="${tr('Sıfırlanma ','Resets ')}${new Date(limit.reset*1000).toLocaleString(locale())}"><span class="track"><i style="--meter:${color};width:${pct}%"></i></span><span class="number">${locale()==='tr'?'%'+pct:pct+'%'}</span><span class="tiny">${time}</span></span>`
+  return `<span class="quota" title="${exact} · ${tr('Sıfırlanma ','Resets ')}${new Date(limit.reset*1000).toLocaleString(locale())}"><span class="track"><i style="--meter:${color};width:${limit.used}%"></i></span><span class="number">${locale()==='tr'?'%'+shown:shown+'%'}</span><span class="tiny">${time}</span></span>`
 }
 function overview(){
   const title=page==='profiles'?tr('Profiller','Profiles'):tr('Genel Bakış','Overview')
@@ -354,16 +404,17 @@ function rows(){
     .sort((a,b)=>Number(b.favorite)-Number(a.favorite))
   $('total').textContent=`${found.length}${tr(' profil',' profiles')}`
   if(page==='profiles'){
-    $('rows').innerHTML=`<div class="item labels management"><span>${tr('Profil','Profile')}</span><span>${tr('Sağlayıcı','Provider')}</span><span>${tr('Proje','Project')}</span><span>${tr('Seçim','Selection')}</span><span>${tr('Yerel araç','Local tool')}</span><span class="stamp">${tr('Sorgu','Check')}</span></div>`+
+    $('rows').innerHTML=`<div class="item labels management"><span>${tr('Profil','Profile')}</span><span>${tr('Sağlayıcı','Provider')}</span><span>${tr('Proje','Project')}</span><span>${tr('Seçim','Selection')}</span><span>${tr('Yerel araç','Local tool')}</span><span class="stamp">${tr('Ölçüm','As of')}</span></div>`+
       found.map(p=>`<button class="item management" data-action="details" data-id="${p.id}">
         <b class="truncate">${p.fast?'⚡ ':''}${p.favorite?'★ ':''}${esc(p.name)}</b>${provider(p.provider)}
         <small>${esc(cfg.projects.find(q=>q.id===p.project)?.name||tr('Tüm projeler','All projects'))}</small>
-        <small>${p.automatic?tr('Otomatik','Automatic'):tr('Elle','Manual')}</small><small class="${state.tools[p.provider]?'accent':''}">${state.tools[p.provider]?tr('Bulundu','Found'):tr('Yok','Missing')}</small>${stamp(p)}
+        <small>${p.automatic?tr('Otomatik','Automatic'):tr('Elle','Manual')}</small><small class="${state.tools[p.provider]?'accent':''}">${p.provider==='DeepSeek'?'HTTPS API':state.tools[p.provider]?tr('Bulundu','Found'):tr('Yok','Missing')}</small>${stamp(p)}
       </button>`).join('')+(found.length?'':`<div class="panel">${tr('Eşleşen profil yok.','No matching profiles.')}</div>`)
+    $('rows').insertAdjacentHTML('beforeend',`<div class="legend">${quotaLegend()}</div>`)
     quotaWarnings()
     return
   }
-  $('rows').innerHTML=`<div class="item labels"><span>${tr('Profil','Profile')}</span><span>${tr('Sağlayıcı','Provider')}</span><span>${tr('5 saatlik','5 hours')}</span><span>${tr('Haftalık','Weekly')}</span><span class="number">${tr('Giriş','Input')}</span><span class="number">${tr('Çıkış','Output')}</span><span class="stamp">${tr('Sorgu','Check')}</span></div>`+
+  $('rows').innerHTML=`<div class="item labels"><span>${tr('Profil','Profile')}</span><span>${tr('Sağlayıcı','Provider')}</span><span>${tr('5 saatlik','5 hours')}</span><span>${tr('Haftalık','Weekly')}</span><span class="number">${tr('Giriş','Input')}</span><span class="number">${tr('Çıkış','Output')}</span><span class="stamp">${tr('Ölçüm','As of')}</span></div>`+
     found.map(p=>{
       const n=state.counts[p.id]
       const running=state.runs.some(r=>active(r)&&r.profile===p.id)
@@ -373,7 +424,7 @@ function rows(){
         <span class="number">${tokens(n?.input)}</span><span class="number">${tokens(n?.output)}</span>${stamp(p)}</button>`
     }).join('')+
     (found.length?'':`<div class="panel">${tr('Eşleşen profil yok.','No matching profiles.')}</div>`)+
-    `<div class="legend"><span>${tr('Çubuklar kullanılan kotayı, süreler sıfırlanmayı gösterir. &nbsp; — Veri yok','Bars show quota used and time until reset. &nbsp; — No data')}</span><span>${tr('Bugün · Giriş ve çıkış tokenları','Today · Input and output tokens')}</span></div>`
+    `<div class="legend"><span>${quotaLegend()}</span></div><div class="legend"><span>${tr('Çubuklar kullanılan kotayı, süreler sıfırlanmayı gösterir. &nbsp; — Veri yok','Bars show quota used and time until reset. &nbsp; — No data')}</span><span>${tr('Bugün · Giriş ve çıkış tokenları','Today · Input and output tokens')}</span></div>`
   quotaWarnings()
 }
 
@@ -385,7 +436,7 @@ const capes=[
 ['492377','652995','8136d6','994bff','b05cff','ca81ff','e8b9ff','f4e4ff']]
 
 function availability(brand){
-  if(brand==='DeepSeek') return tr('DeepSeek bağlantısı henüz desteklenmiyor. Şimdilik yalnızca profili kaydedebilirsin.','DeepSeek is not connected yet. You can still save this profile.')
+  if(brand==='DeepSeek') return tr('Profili kaydet, ardından API anahtarını bağla. Ücretsiz DeepSeek sohbeti bu API’ye dahil değil.','Save the profile, then connect an API key. Free DeepSeek chat does not include this API.')
   if(!state.tools[brand]){
     const tool={Codex:'Codex CLI (codex.exe)',Claude:'Claude Code CLI (claude.exe)',Gemini:'Antigravity CLI (agy.exe)'}[brand]
     const note=brand==='Claude'?tr(' Claude Desktop tek başına yeterli değil.',' Claude Desktop alone is insufficient.'):''
@@ -422,7 +473,9 @@ function profileForm(p={}){
       tr('Desteklenen modellerde abonelik kotası daha hızlı tükenir. Otomatik atamalara da uygulanır.','Uses subscription quota faster on supported models, including automatic assignments.')
     document.querySelectorAll('.choice').forEach(b=>b.classList.toggle('active',b.dataset.provider===brand))
     $('login').disabled=!state.tools[brand]
-    explain($('login'),availability(brand))
+    $('login').hidden=brand==='DeepSeek'
+    $('save-profile').textContent=brand==='DeepSeek'?tr('Kaydet ve API’ye bağlan','Save and set up API'):tr('Kaydet','Save')
+    explain($('login'),availability(brand),brand!=='DeepSeek'&&$('login').disabled)
     $('auto').disabled=!supportsQuota({provider:brand})
     explain($('auto'),$('auto').disabled?tr('Bu sağlayıcı için kota sorgusu henüz desteklenmiyor.','Quota checks are unavailable for this provider.'):
       brand==='Gemini'?tr('İki kota da güncelse bu profil otomatik seçimde değerlendirilebilir. Eksik kotada hesap elle seçilebilir.','This profile can be selected automatically when both quotas are current. You can still select it manually.'):'',false)
@@ -445,26 +498,48 @@ function profileForm(p={}){
       })
       const id=p.id || cfg.profiles.at(-1).id
       go('profiles')
-      if(key==='login') await queryQuota(id,true)
+      if(brand==='DeepSeek')details(id)
+      else if(key==='login') await queryQuota(id,true)
     })
   }
+}
+function quotaLine(title,w){
+  const percent=x=>(x/100).toLocaleString(locale(),{style:'percent',maximumFractionDigits:2})
+  const amounts=w&&(!w.reset||w.reset>unix())?`<small>${tr('Kullanılan','Used')} ${percent(w.used)} · ${tr('Kalan','Remaining')} ${percent(100-w.used)}</small>`:''
+  return `<div class="spread wrap"><b>${title}</b>${amounts}</div>${meter(w)}`
+}
+function deepPanel(p){
+  const amount=state.deepseek?.[p.id]
+  return `<h3>${tr('DeepSeek · Ücretli API','DeepSeek · Paid API')}</h3>`+(amount?
+    `<b>${tr('Son bakiye','Last balance')} · ${esc(amount)}</b><div class="actions">
+      <button data-action="deep-balance" data-id="${p.id}">${tr('Bakiyeyi yenile','Refresh balance')}</button>
+      <button data-action="deep-disconnect" data-id="${p.id}">${tr('Bağlantıyı kes','Disconnect')}</button></div>`:
+    `<small>${tr('Anahtar yalnızca bu oturumda tutulur. Bağlarken sadece bakiye sorgulanır.','The key stays in memory for this session. Connecting only checks the balance.')}</small><label class="stack">${tr('API anahtarı','API key')}<input type="password" maxlength="256" autocomplete="off" id="deep-key" spellcheck="false"></label>
+      <button data-action="deep-connect" data-id="${p.id}" ${disabled(demo)}>${tr('Bağla ve bakiyeyi kontrol et','Connect and check balance')}</button>`)
+}
+function quotaSummary(p){
+  if(p.provider==='DeepSeek')return deepPanel(p)
+  const seen=p.quota.observed, issue=quotaIssue(p)
+  const moving=p.provider==='Codex' && p.quota.short?.used===0 && p.quota.short.reset>unix()
+  return `<h3>${tr('Kota kullanımı','Quota usage')}</h3>${quotaLine(tr('5 saatlik','5 hours'),p.quota.short)}${quotaLine(tr('Haftalık','Weekly'),p.quota.weekly)}
+    <small>${p.quota.checked?tr('Son sorgu ','Last check ')+fullTime(p.quota.checked):tr('Henüz sorgulanmadı','Not checked yet')}${seen&&seen!==p.quota.checked?tr(' · Son ölçüm ',' · Last measurement ')+fullTime(seen):''}</small>
+    ${issue?`<div class="row"><span class="q-icon q-${quotaStatus(p)}">${quotaStatus(p)==='blocked'?'!':quotaStatus(p)==='old'?'◷':'–'}</span><small>${esc(issue)}</small></div>`:''}
+    ${moving?`<small>${tr('Kullanım %0 iken Codex’in bildirdiği sıfırlanma zamanı yenilemede değişebilir.','At 0% usage, the reset time reported by Codex may change on refresh.')}</small>`:''}`
 }
 function details(id){
   const p=profile(id), n=state.counts[id]
   const projects=cfg.projects.filter(q=>!p.project||p.project===q.id)
-  const seen=p.quota.observed, issue=quotaIssue(p)
   modal(p.name,`<div class="spread">${provider(p.provider)}<button data-action="edit" data-id="${id}">${tr('Düzenle','Edit')}</button></div>
-    <div class="panel stack"><h3>${tr('Kota kullanımı','Quota usage')}</h3>${tr('5 saatlik','5 hours')} ${meter(p.quota.short)}${tr(' Haftalık ',' Weekly ')}${meter(p.quota.weekly)}
-    <small>${p.quota.checked?tr('Son sorgu ','Last check ')+fullTime(p.quota.checked):tr('Henüz sorgulanmadı','Not checked yet')}${seen&&seen!==p.quota.checked?tr(' · Son ölçüm ',' · Last measurement ')+fullTime(seen):''}</small>
-    ${issue?`<div class="row"><span class="help-mark warning">!</span><small>${esc(issue)}</small></div>`:''}
+    <div class="panel stack"><div id="quota-summary" class="stack" data-id="${id}">${quotaSummary(p)}</div>
     ${supportsQuota(p)?`<button data-action="refresh" data-id="${id}" ${disabled(!state.tools[p.provider])}>${esc(p.provider)} ${tr('kotasını yenile','refresh quota')}</button>`:''}</div>
     <div class="stack"><h3>${tr('Bugünkü tokenlar','Today’s tokens')}</h3><div class="spread"><span>${tr('Giriş / Çıkış','Input / Output')}</span><b>${tokens(n?.input)} / ${tokens(n?.output)}</b></div>
     <div class="spread"><span>${tr('Önbellek okuma / yazma','Cache read / write')}</span><b>${tokens(n?.read)} / ${tokens(n?.write)}</b></div></div>
     ${projects.length?pick('target',tr('Bu profille çalış','Use this profile'),projects.map(q=>[q.id,q.name]),projects[0].id):''}
     <div class="actions"><button class="ghost danger" data-action="remove-profile" data-id="${id}">${tr('Kaldır','Remove')}</button>
-    <button data-action="login" data-id="${id}" ${disabled(!state.tools[p.provider])}>${tr('Oturum aç','Sign in')}</button>
+    <button data-action="login" ${p.provider==='DeepSeek'?'hidden':''} data-id="${id}" ${disabled(!state.tools[p.provider])}>${tr('Oturum aç','Sign in')}</button>
     ${projects.length?`<button class="primary" data-action="use" data-id="${id}">${tr('Projeyi aç','Open project')}</button>`:`<button class="primary" data-action="folder">${tr('Proje ekle','Add project')}</button>`}</div>`)
-  explain(dialogs.querySelector('[data-action=login]'),availability(p.provider))
+  if(p.provider!=='DeepSeek')explain(dialogs.querySelector('[data-action=login]'),availability(p.provider))
+  scheduleQuotaClock()
   const quota=dialogs.querySelector('[data-action=refresh]')
   if(quota?.disabled) explain(quota,availability(p.provider))
 }
@@ -527,7 +602,7 @@ function settings(){
         <p class="setting-note">${tr('Accora mesaj metinlerini veritabanına yazmaz. Günlük token sayaçları en fazla 7 günlük dönem için tutulur. Sağlayıcı araçları kendi geçmişlerini ve oturumlarını saklayabilir.','Accora does not store message text in its database. Daily token counts are kept for up to 7 days. Provider tools may retain history and sessions.')}</p>
         ${demo?'':demoButton()}</section>
       <section class="panel"><h2 class="row">${icon('gear')} ${tr('Yerel araçlar','Local tools')}</h2>
-        ${[...brands,'Git'].map(b=>`<div class="spread">${b==='Git'?'Git':provider(b)}<small>${state.tools[b]?tr('Bulundu','Found'):b==='DeepSeek'?tr('Bağlantı yok','Not connected'):tr('Bulunamadı','Not found')}</small></div>`).join('')}
+        ${[...brands,'Git'].map(b=>`<div class="spread">${b==='Git'?'Git':provider(b)}<small>${state.tools[b]?tr('Bulundu','Found'):b==='DeepSeek'?'HTTPS API':tr('Bulunamadı','Not found')}</small></div>`).join('')}
         <small>${tr('Accora eksik araçları otomatik kurmaz. Araç bulunması, oturumun açık olduğu anlamına gelmez.','Accora never installs missing tools automatically. A detected tool may still require sign-in.')}</small></section>
     </div>`
   for(const p of cfg.projects){
@@ -575,9 +650,9 @@ function context(){
   const id=role?role.profile||state.suggestions[`${q.id}:${role.provider}`]||0:selected
   const p=allowed(pid).find(p=>p.id===id)
   const chosen=role?role.model:model
-  const manager=!role && managerId ? allowed(pid).find(a=>a.id===managerId && a.id!==id && a.provider==='Claude') : null
+  const manager=!role && p && supportsQuota(p) && managerId ? allowed(pid).find(a=>a.id===managerId && a.id!==id && a.provider==='Claude') : null
   const scope=manager && p.provider!=='Codex' && review!=='text'?review:''
-  const quick=(manager?review==='text':quickMode) && ['Claude','Gemini'].includes(p?.provider)
+  const quick=p?.provider==='DeepSeek'||(manager?review==='text':quickMode) && ['Claude','Gemini'].includes(p?.provider)
   const focus=!quick && (!manager||scope==='manual') && ['Claude','Gemini'].includes(p?.provider) ? ($('code-focus')?.value||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : []
   const key=JSON.stringify([pid,role?.name,p?.id,chosen,quick,manager?.id,scope,focus])
   return {q,role,p,key,chosen,quick,manager,focus,scope}
@@ -604,18 +679,20 @@ function workspace(){
     const header=`<div class="termbar"><div class="row wrap"><span class="accent">${icon('term')}</span>
       ${role?`<strong>${esc(role.name)}</strong><small>${esc(p?.name||role.provider)}${chosen?' · '+esc(chosen):''}</small><button class="compact" data-action="direct">${tr('Hesap seç','Select account')}</button>`:
         `<select aria-label="${tr('Profil','Profile')}" id="direct">${options([[0,tr('Hesap seç','Select account')],...choices(allowed(pid))],selected)}</select>
-        <input aria-label="Model" id="direct-model" value="${esc(model)}" placeholder="${tr('Varsayılan model','Default model')}" maxlength="60">`}
+        <input aria-label="Model" id="direct-model" value="${esc(model)}" placeholder="${p?.provider==='DeepSeek'?'deepseek-flash':tr('Varsayılan model','Default model')}" maxlength="60">`}
       ${managers.length && supportsQuota(p)?`<select id="manager" aria-label="${tr('Hafif yönetici','Lightweight manager')}" title="${tr('Claude görevi bir kez yönlendirir. İki profil de token kullanır.','Claude routes the task once. Both profiles use tokens.')}">
         <option value="0">${tr('Yönetici yok','No manager')}</option><optgroup label="${tr('Hafif yönetici','Lightweight manager')}">${options(managers.map(a=>[a.id,tr('Yönetici · ','Manager · ')+a.name]),managerId)}</optgroup></select>`:''}
       </div><div class="actions">${role?`<button class="compact" data-action="role-form" data-id="${roleIndex}">${tr('Rolü düzenle','Edit role')}</button>`:''}
       ${p&&state.tools[p.provider]?`<button class="compact" data-action="terminal">${tr('Ayrı terminal','Separate terminal')}</button>`:''}</div></div>`
-    const ready=p&&state.tools[p.provider]&&supportsQuota(p)
+    const deep=p?.provider==='DeepSeek'
+    const ready=deep?!role&&!!state.deepseek?.[p.id]:p&&state.tools[p.provider]&&supportsQuota(p)
     let content
     if(ready){
       content=`<div class="log" id="log" role="log"></div>
         <div class="stack entry"><div class="compose"><span class="accent">${icon('term')}</span>
           <textarea rows="1" id="prompt" aria-label="${tr('Mesaj','Message')}" placeholder="${esc(p.name)}${tr(' profiline yaz…',' · Write a message…')}"></textarea>
           <button class="icon primary" aria-label="${tr('Gönder','Send')}" data-action="send">${icon('send')}</button></div>
+          ${deep?`<small class="q-old">${tr('DeepSeek · Ücretli API','DeepSeek · Paid API')} · ${tr('Yalnızca bu mesaj gönderilir. Dosya ve geçmiş eklenmez. Yanıt en fazla 1.024 token. API kullanımı ücretlidir.','Only this message is sent. No files or history. Replies are capped at 1,024 tokens. API charges apply.')}</small>`:''}
           <div class="spread wrap"><small id="stats"></small><div class="actions">
             ${['Claude','Gemini'].includes(p.provider)?`<button class="compact" data-action="quick">${tr('Hızlı soru','Quick question')}</button>`:''}
             <select id="task-scope" class="compact" aria-label="${tr('Görev kapsamı','Task scope')}" hidden><option value="auto">${tr('Otomatik','Automatic')}</option><option value="economy">${tr('Ekonomik','Economy')}</option><option value="deep">${tr('Derin inceleme','Deep review')}</option><option value="manual">${tr('Manuel','Manual')}</option><option value="text">${tr('Yalnızca metin','Text only')}</option></select>
@@ -635,8 +712,8 @@ function workspace(){
     }else{
       const desktop=role?.provider==='Desktop'
       const hint=desktop?`${tr('Claude Desktop’ta bu klasörü aç. Yerel erişim ','Open this folder in Claude Desktop. Local access is ')}${cfg.external&&q.external?tr('açık','on'):tr('kapalı','off')}.`:
-        p?availability(p.provider):role?tr('Uygun profil bulunamadı. Kotayı yenile veya rolü bir hesaba sabitle.','No profile available. Refresh quotas or assign an account to the role.'):tr('Bu proje için bir profil seç veya ekle.','Select or add a profile for this project.')
-      content=`<div class="blank">${icon('term')}<p>${esc(hint)}</p>${desktop?`<button data-action="guide">${tr('Komutları göster','Show commands')}</button>`:p?`<button data-action="details" data-id="${p.id}">${tr('Profili aç','Open profile')}</button>`:addProfile()}</div>`
+        deep&&role?tr('DeepSeek yalnızca doğrudan metin sorularını destekler.','Select DeepSeek directly for text-only questions.'):p?availability(p.provider):role?tr('Uygun profil bulunamadı. Kotayı yenile veya rolü bir hesaba sabitle.','No profile available. Refresh quotas or assign an account to the role.'):tr('Bu proje için bir profil seç veya ekle.','Select or add a profile for this project.')
+      content=`<div class="blank">${icon('term')}<p>${esc(hint)}</p>${desktop?`<button data-action="guide">${tr('Komutları göster','Show commands')}</button>`:p?`<button data-action="details" data-id="${p.id}">${tr('Profili aç','Open profile')}</button>`:role&&supportsQuota(role)?`<button data-action="check-role">${tr('Uygun hesapları kontrol et','Check eligible accounts')}</button>`:addProfile()}</div>`
     }
     $('page').insertAdjacentHTML('beforeend',`<section class="term panel">${header}${content}</section>`)
     if($('direct'))$('direct').onchange=()=>{selected=+$('direct').value;model='';managerId=0;render()}
@@ -704,13 +781,21 @@ async function poll(){
     }
   }catch(e){notice(e)}finally{polling=false}
 }
-async function send(){
+async function send(confirmed=false){
   const {p,key,role,chosen,quick,manager,focus,scope}=context(), prompt=$('prompt').value.trim()
   if(!p||!prompt||chats.get(key)?.busy)return
   if(scope==='manual' && !focus.length)throw Error(tr('Manuel inceleme için kod seçin.','Select code for a manual review.'))
   if(!$('budget').reportValidity())return
   const budget=Number($('budget').value),effort=$('effort')?.value||''
   if(demo)throw Error(tr('Örnek hesaplara mesaj gönderilmez.','Cannot send messages to demo accounts.'))
+  if(p.provider==='DeepSeek'&&!confirmed){
+    modal(tr('DeepSeek · Ücretli API','DeepSeek · Paid API'),`<p>${esc(p.name)} · ${esc(chosen||'deepseek-flash')}</p><p>${tr('Yalnızca bu mesaj gönderilir. Dosya ve geçmiş eklenmez. Yanıt en fazla 1.024 token. API kullanımı ücretlidir.','Only this message is sent. No files or history. Replies are capped at 1,024 tokens. API charges apply.')}</p><button id="deep-send" class="primary">${tr('Ücretli isteği gönder','Send paid request')}</button>`)
+    $('deep-send').onclick=()=>{
+      dialogs.close()
+      if(context().key===key&&$('prompt').value.trim()===prompt)send(true).catch(notice)
+    }
+    return
+  }
   const chat=chats.get(key)||{lines:[],session:''}
   const line=[prompt,tr('Yanıt bekleniyor…','Waiting for a reply…')]
   chat.lines.push(line)
@@ -780,6 +865,16 @@ async function act(action,id){
       return
     }
     case 'save-folder':return createProject()
+    case 'deep-connect':case 'deep-balance':case 'deep-disconnect':{
+      const entry=$('deep-key'), key=entry?.value
+      if(entry)entry.value=''
+      const snap=await api(action,{id,key})
+      if(!demo&&snap.config.revision>=cfg.revision)use(snap)
+      if(dialogs.open&&dialogs.querySelector('[data-id="'+id+'"]'))details(id)
+      if(page==='project'&&context().p?.id===id)render()
+      else if($('rows'))rows()
+      return
+    }
     case 'details':return details(id)
     case 'login':return queryQuota(id,true)
     case 'edit':dialogs.close();page='add';return profileForm(profile(id))
@@ -792,6 +887,21 @@ async function act(action,id){
       return go('profiles')
     case 'refresh':return queryQuota(id)
     case 'refresh-all':return queryQuota()
+    case 'check-role':{
+      if(quotaBusy)return
+      const target=pid, role=context().role,button=document.querySelector('[data-action=check-role]')
+      quotaBusy=true
+      button.textContent=tr('Sorgulanıyor…','Checking…')
+      try{
+        const snap=await api('role-quotas',{id:target,role:role.name})
+        if(!demo&&snap.config.revision>=cfg.revision)use(snap)
+      }finally{
+        quotaBusy=false
+        if(button.isConnected)render()
+        else quotaButton()
+      }
+      return
+    }
     case 'save-settings':
       for(const el of document.querySelectorAll('input[type=number]'))if(!el.reportValidity())return
       await save(c=>{
@@ -857,6 +967,7 @@ document.addEventListener('click',event=>{
   const b=event.target.closest('button[data-action]')
   if(b&&!['save-profile','save-login'].includes(b.dataset.action))guard(b,()=>act(b.dataset.action,Number(b.dataset.id||0)))
 })
+dialogs.addEventListener('close',()=>{if($('deep-key'))$('deep-key').value=''})
 async function init(){
   art=(await api('art')).split(/\r?\n/)
   use(await api('load'))

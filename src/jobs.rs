@@ -29,7 +29,7 @@ pub fn usage(db:&Connection,profile:u64)->Result<Value>{
         }))).optional().map_err(err).map(|u|u.unwrap_or(Value::Null))
 }
 
-pub fn update_quota(db:&mut Connection,id:u64,result:Result<Quota>,login:bool)->Result<()>{
+pub fn update_quota(db:&mut Connection,id:u64,result:Result<Quota>,login:bool)->Result<Quota>{
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let mut cfg=Config::read(&tx)?;
     let p=cfg.profiles.iter_mut().find(|p|p.id==id).ok_or("Profil kaldırılmış.")?;
@@ -42,8 +42,10 @@ pub fn update_quota(db:&mut Connection,id:u64,result:Result<Quota>,login:bool)->
         }
     }
     p.quota.checked=now();
+    let saved=p.quota.clone();
     cfg.write(&tx)?;
-    tx.commit().map_err(err)
+    tx.commit().map_err(err)?;
+    Ok(saved)
 }
 
 #[derive(Default,serde::Deserialize)]
@@ -98,10 +100,16 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
     }
     let p=cfg.profile(id)?;
     if !p.permits(project.id){return Err("Profil bu projeye kapalı.".into())}
+    if p.provider=="DeepSeek" {
+        if !crate::deepseek::connected(id) {return Err("DeepSeek API anahtarını bu oturum için bağlayın.".into())}
+        if !req.quick || req.manager!=0 || req.edit || !req.focus.is_empty() || !req.session.is_empty() || !req.role.is_empty() {
+            return Err("DeepSeek yalnızca doğrudan metin sorularını destekler.".into())
+        }
+    }
     if !req.effort.is_empty() && (p.provider!="Gemini" || !matches!(req.effort.as_str(),"none"|"low"|"medium"|"high"|"xhigh"|"max")) {
         return Err("Geçerli bir Gemini düşünme seviyesi seçin.".into())
     }
-    if req.isolated() && (!matches!(p.provider.as_str(),"Claude"|"Gemini") || req.edit || !req.session.is_empty()) {
+    if req.isolated() && (!matches!(p.provider.as_str(),"Claude"|"Gemini"|"DeepSeek") || req.edit || !req.session.is_empty()) {
         return Err("Hızlı soru için yeni bir Claude veya Gemini isteği gerekli.".into())
     }
     if req.edit && (!project.allow_edits || p.provider != "Codex" || !req.role.is_empty() || !req.session.is_empty()) {
@@ -165,6 +173,62 @@ pub(crate) fn delegate(req:&mut Request,decision:&str)->Result<()>{
     Err("Yönetici geçerli bir yönlendirme vermedi. İkinci profil çağrılmadı.".into())
 }
 
+// Refresh only a requested account, or eligible candidates until an automatic
+// role has a usable account. Never hold a SQLite transaction during a network call.
+pub(crate) fn prepare_quotas(
+    db:&mut Connection, req:&Request, external:bool,
+    mut read:impl FnMut(&Connection,&Profile)->Result<Quota>
+)->Result<()> {
+    let cfg=Config::read(db)?;
+    let project=cfg.project(req.project)?;
+    if external && cfg.from_dir(&std::env::current_dir().map_err(err)?)?.id!=project.id {
+        return Err("Proje izni değişti.".into())
+    }
+    let busy=active_runs(db)?;
+    if busy.len()>=cfg.parallel{return Err("Eş zamanlı ajan sınırına ulaşıldı.".into())}
+    let mut ids=vec![];
+    let mut auto=None;
+    if req.role.is_empty(){ids.push(req.profile)}
+    else {
+        let role=project.roles.iter().find(|r|same(&r.name,&req.role)).ok_or("Rol bulunamadı.")?;
+        if role.profile!=0 {
+            if req.profile!=0 && req.profile!=role.profile{return Err("Rol başka hesaba sabitli.".into())}
+            ids.push(role.profile)
+        }else{
+            auto=Some(role.provider.as_str());
+            for p in &cfg.profiles {
+                if p.provider==role.provider && p.automatic && p.permits(project.id)
+                    && (req.profile==0 || req.profile==p.id) && !busy.iter().any(|b|b.1==p.id) {ids.push(p.id)}
+            }
+        }
+    }
+    if req.manager!=0 {
+        if cfg.profile(req.manager)?.provider!="Claude"{return Err("Hafif yönetici olarak bir Claude profili seçin.".into())}
+        ids.push(req.manager);
+    }
+    for &id in &ids {
+        if !cfg.profile(id)?.permits(project.id){return Err("Profil bu projeye kapalı.".into())}
+        if busy.iter().any(|b|b.1==id){return Err("Profil şu an çalışıyor.".into())}
+    }
+    for id in ids {
+        let current=Config::read(db)?;
+        if let Some(brand)=auto {
+            if recommend(&current,project.id,brand,&busy,now()).is_some(){break}
+        }
+        let p=current.profile(id)?;
+        if !p.permits(project.id) || auto.is_some() && !p.automatic {continue}
+        let q=&p.quota;
+        let t=now();
+        if !matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex") {continue}
+        let expired=[&q.short,&q.weekly].into_iter().flatten().any(|w|w.reset!=0 && w.reset<=t);
+        if q.error.is_some() && q.checked.abs_diff(t)<60 {continue}
+        if !expired && q.observed>0 && q.observed.abs_diff(t)<=900 && q.error.is_none(){continue}
+        let value=read(db,p);
+        update_quota(db,id,value,false)?;
+    }
+    Ok(())
+}
+
 pub fn run(db:&mut Connection,mut req:Request,external:bool)->Result<Value>{
     if req.prompt.trim().is_empty()||req.prompt.len()>65536{return Err("1–65536 bayt arası bir mesaj girin.".into())}
     let mut manager=if req.manager!=0 {Some(manager_request(&req)?)}else{None};
@@ -174,6 +238,15 @@ pub fn run(db:&mut Connection,mut req:Request,external:bool)->Result<Value>{
     if !req.scope.is_empty() && (req.manager==0 || req.quick || !matches!(req.scope.as_str(),"auto"|"economy"|"deep"|"manual") || (!req.focus.is_empty() && req.scope!="manual")){
         return Err("Kapsam seçimi için yönetici ve proje incelemesi gerekli.".into())
     }
+    if !external && req.quick && req.manager==0 && !req.edit && req.session.is_empty() && req.focus.is_empty() &&
+        Config::read(db)?.profile(req.profile)?.provider!="DeepSeek" {
+        if let Some(text)=local_answer(&req.prompt) {
+            return Ok(json!({"local":true,"reply":{"text":text,"session":""}}))
+        }
+    }
+    req.check_budget(req.prompt.len())?;
+    if let Some(m)=&manager {req.check_budget(m.prompt.len()+req.prompt.len())?;}
+    prepare_quotas(db,&req,external,providers::refresh)?;
     if !req.focus.is_empty() || (manager.is_some() && !req.quick && req.scope!="manual") {
         if req.quick || req.edit || !req.session.is_empty(){return Err("Kod seçimi için yeni bir salt okunur proje görevi açın.".into())}
         let cfg=Config::read(db)?;
@@ -232,11 +305,6 @@ fn run_one(db:&mut Connection,req:&Request,external:bool,worker:Option<&Request>
         return Err("Proje izni değişti.".into())
     }
     if req.edit && !external {return Err("Düzenleme yalnızca yerel edit komutuyla kullanılabilir.".into())}
-    if req.quick && !external && !req.edit && req.session.is_empty() && req.manager==0 && worker.is_none() {
-        if let Some(text)=local_answer(&req.prompt) {
-            return Ok(json!({"local":true,"reply":{"text":text,"session":""}}))
-        }
-    }
     req.check_budget(req.prompt.len())?;
     let busy=active_runs(&tx)?;
     let (p,model)=choose(&cfg,project,req,&busy)?;

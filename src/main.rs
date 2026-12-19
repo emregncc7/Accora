@@ -2,6 +2,7 @@
 
 mod commands;
 mod data;
+mod deepseek;
 mod jobs;
 mod process;
 mod providers;

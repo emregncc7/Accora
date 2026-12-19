@@ -20,10 +20,10 @@ Working with separate personal and team accounts? Accora keeps profiles, quota w
 
 ## Get started
 
-In **Releases**, download `accora-0.1.0-windows-x64.zip` and `SHA256SUMS.txt`. The executable is unsigned. In PowerShell, compare the following result with the Windows archive entry in a trusted copy of the checksum file.
+In **Releases**, download `accora-0.2.0-windows-x64.zip` and `SHA256SUMS.txt`. The executable is unsigned. In PowerShell, compare the following result with the Windows archive entry in a trusted copy of the checksum file.
 
 ```powershell
-Get-FileHash .\accora-0.1.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 ```
 
 1. On Windows x64 with Microsoft Edge WebView2 Runtime, extract the Windows ZIP and launch `accora.exe`. No Accora service or Node.js runtime is required.
@@ -41,10 +41,16 @@ Accora does not install tools. Put the executables you choose to use on PATH and
 | Codex | `codex.exe` | Profiles, quota checks, review and opt-in editing |
 | Claude | Claude Code CLI, `claude.exe` | Profiles, quota checks, review and optional manager |
 | Gemini | Antigravity CLI, `agy.exe` | One shared local Google session, quota checks and review |
-| DeepSeek | None | Saved profile only |
+| DeepSeek | Windows `curl.exe` | Optional paid API, session-only key, balance and direct text questions |
 | Git | `git.exe` | Optional for cloning |
 
 Refresh quotas after sign-in. Automatic selection needs both recent quota measurements. A pinned role keeps its account. Fast mode may increase usage. Token counters cover managed calls with reported usage. They exclude independent terminals and external applications. A step can exceed the token budget before usage is reported.
+
+### Quota status and DeepSeek
+
+Green means measured within 15 minutes, yellow means outdated, red means a full quota or a failed check, and gray means missing data. The overview shows **used** percentages. Open a profile to see the remaining percentage too. The countdown runs locally. Other apps can spend quota between checks. Before a managed task, Accora checks stale profiles involved in that task. Automatic roles stop checking as soon as an eligible account is found.
+
+For DeepSeek, save a profile and enter a [DeepSeek API key](https://platform.deepseek.com/) in its details. Connecting checks the balance. Disconnect or exit to forget the key. The free chat app does not cover [API charges](https://api-docs.deepseek.com/quick_start/pricing/). Select the profile directly, then approve each paid message. Only the current text is sent. No files, history, automatic roles or external CLI delegation. The default is `deepseek-flash`, with `deepseek-v4-pro` optional and a 1,024-token output cap. Live DeepSeek requests have not been tested with a funded account.
 
 ## Example review
 

@@ -54,6 +54,16 @@ fn config() -> Config {
 }
 
 #[test]
+fn deepseek_requires_explicit_session() {
+    let mut c=config();
+    c.profiles[0].provider="DeepSeek".into();
+    let req=Request{profile:1,..Default::default()};
+    assert!(jobs::choose(&c,&c.projects[0],&req,&[]).unwrap_err().contains("DeepSeek"));
+    assert!(crate::providers::binary("DeepSeek").is_none());
+    assert!(crate::providers::refresh(&memory(),&c.profiles[0]).is_err());
+}
+
+#[test]
 fn tools_are_restricted_before_launch() {
     use std::process::Command;
     let mut cmd=Command::new("codex");
@@ -355,6 +365,43 @@ fn cache_tokens_are_counted_separately() {
 }
 
 #[test]
+fn automatic_refresh_is_scoped_and_stops_when_ready(){
+    let mut db=memory();
+    let mut cfg=config();
+    cfg.projects[0].roles[0].profile=0;
+    for p in &mut cfg.profiles {p.quota.observed-=901}
+    cfg.profiles[0].project=9;
+    cfg.write(&db).unwrap();
+    let mut calls=vec![];
+    let mut task=Request{project:4,role:"Geliştirici".into(),..Default::default()};
+    jobs::prepare_quotas(&mut db,&task,false,|_,p|{
+        calls.push(p.id);
+        Ok(account(p.id,20.,2).quota)
+    }).unwrap();
+    assert_eq!(calls,[2]);
+    jobs::prepare_quotas(&mut db,&task,false,|_,_|panic!("fresh candidate")).unwrap();
+    task.profile=3;
+    task.role.clear();
+    jobs::prepare_quotas(&mut db,&task,false,|_,p|{
+        assert_eq!(p.id,3);
+        Err("timeout".into())
+    }).unwrap();
+    jobs::prepare_quotas(&mut db,&task,false,|_,_|panic!("retry loop")).unwrap();
+    assert!(Config::read(&db).unwrap().profile(3).unwrap().quota.error.is_some());
+    task.profile=1;
+    assert!(jobs::prepare_quotas(&mut db,&task,false,|_,_|panic!("denied")).is_err());
+}
+
+#[test]
+fn codex_prefers_named_quota(){
+    let q=codex_quota(&json!({
+        "rateLimits":{"primary":{"windowDurationMins":300,"usedPercent":99,"resetsAt":1000}},
+        "rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":33,"resetsAt":1000}}}
+    }));
+    assert_eq!(q.short.unwrap().used,33.);
+}
+
+#[test]
 fn only_known_quota_windows_are_displayed() {
     let q = codex_quota(&json!({
         "primary":{"windowDurationMins":10080,"usedPercent":50,"resetsAt":20000},
@@ -427,7 +474,9 @@ fn four_teams_have_independent_homes_usage_and_failures() {
     for p in &cfg.profiles {
         assert!(homes.insert(p.home().unwrap()));
         let q = account(p.id, 10.*p.id as f64, 24).quota;
-        jobs::update_quota(&mut db, p.id, Ok(q), true).unwrap();
+        let saved=jobs::update_quota(&mut db, p.id, Ok(q), true).unwrap();
+        assert!(saved.checked>0);
+        assert_eq!(json!(saved),json!(Config::read(&db).unwrap().profile(p.id).unwrap().quota));
     }
     jobs::update_quota(&mut db, 1, Err("timeout".into()), false).unwrap();
     let updated = Config::read(&db).unwrap();
@@ -637,8 +686,39 @@ fn desktop_smoke() {
                     if(!el('#issue-3')?.textContent.includes('Örnek hata')||!el('#issue-6')||el('#issue-4'))throw Error('missing explanations '+el('#rows').textContent)
                     if(!el('[data-id="5"].item').textContent.includes('%50'))throw Error('other teams')
                     if(el('#rows').scrollWidth>el('#rows').clientWidth+1)throw Error('quota overflow')
+                    const q=profile(2).quota
+                    const realNow=Date.now, t=unix()
+                    if(quotaStatus(profile(2))!=='current'||quotaStatus(profile(3))!=='blocked'||quotaStatus(profile(6))!=='unknown')throw Error('quota colors')
+                    q.observed=t
+                    q.checked=t-3600
+                    if(!stamp(profile(2)).includes(fullTime(t)))throw Error('measurement time')
+                    q.short={used:0.2,reset:t+1800}
+                    if(!meter(q.short).includes('&lt;1')||!meter({used:99.9,reset:t+30}).includes('&gt;99'))throw Error('false zero or full')
+                    Date.now=()=>(t+900)*1000
+                    if(quotaIssue(profile(2))||!meter(q.short).includes('15 dk'))throw Error('fresh countdown')
+                    Date.now=()=>(t+901)*1000
+                    if(quotaStatus(profile(2))!=='old'||!quotaIssue(profile(2)).includes('15 dakika'))throw Error('stale quota')
+                    Date.now=()=>(t+1800)*1000
+                    if(!meter(q.short).includes('Yenile'))throw Error('expired reset')
+                    Date.now=realNow
+                    details(6)
+                    if(!el('[data-action=login]').disabled||el('[data-action=refresh]')||!el('#quota-summary').textContent.includes('DeepSeek'))throw Error('DeepSeek state')
+                    if(el('#deep-key').type!=='password'||!el('[data-action=deep-connect]'))throw Error('API input')
+                    el('#deep-key').value='test-only'
+                    if(JSON.stringify(cfg).includes('test-only'))throw Error('secret in config')
                     details(2)
+                    if(!el('#quota-summary').textContent.includes('Kalan'))throw Error('used and remaining')
                     if(!el('[data-action=refresh]').innerText.includes('Claude'))throw Error('individual refresh')
+                    dialogs.close()
+                    cfg.projects=[{id:8,name:'Demo',path:'',roles:[]}]
+                    state.deepseek={6:'1.00 USD'}
+                    go('project',8,6)
+                    if(!context().quick||el('#manager')||el('[data-action=terminal]'))throw Error('DeepSeek scope')
+                    el('#prompt').value='fixture'
+                    await send()
+                    if(!el('#deep-send')||!el('#modal-title').textContent.includes('DeepSeek'))throw Error('paid confirmation')
+                    dialogs.close()
+                    if(el('#prompt').value!=='fixture')throw Error('draft lost')
                     return 'ok'
                 })().catch(e=>String(e)+' '+e.stack).then(data=>window.__TAURI__.core.invoke('request',{action:'done',data}))
                 "#).unwrap();
