@@ -101,6 +101,12 @@ span.help-mark{display:inline-grid;place-items:center;border:1px solid #ff6675;w
 .groups h2 svg{color:var(--mint)}
 .field{padding:12px 0;border-top:1px solid var(--edge);gap:14px;flex-wrap:wrap}
 .field select{max-width:100%}
+.permissions{border-top:1px solid var(--edge);padding-top:12px}
+.permissions summary{cursor:pointer;font-weight:600}
+.permissions summary span{color:var(--mint);font-size:13px}
+.permissions[open] summary{margin-bottom:10px}
+.permissions .field{padding:8px 0}
+[data-action=write-task]{color:var(--mint);border-color:var(--mint)}
 .setting-note{font-size:13px;color:var(--muted);line-height:1.6}
 .example{background:var(--bg);white-space:pre-wrap;overflow-wrap:anywhere;padding:14px;border-radius:8px;font:13px/1.7 Consolas,monospace;color:var(--mint)}
 .field input[type=number]{width:80px;text-align:right}
@@ -119,7 +125,17 @@ option{background:#191d23;color:var(--text)}
 .choice{padding:21px 8px;background:#14171b;font-size:16px;font-weight:600}
 .choice svg{width:24px;height:24px}
 .choice.active,.role.active{border-color:var(--mint);color:var(--text);background:linear-gradient(120deg,#192d29,#101918)}
-.tabs{display:flex;align-items:center;gap:13px;border-bottom:1px solid var(--edge)}
+.tabs{display:flex;align-items:center;flex-wrap:wrap;gap:13px;border-bottom:1px solid var(--edge)}
+#batch-members{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:0 24px;margin-top:12px}
+#batch-input textarea{resize:vertical;min-height:76px}
+#batch-input .field{border:none;padding:4px 0}
+#batch-report{min-width:0;gap:12px}
+.batch-scroll{overflow-x:auto}
+.batch-scroll table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.batch-scroll :is(th,td){text-align:right;padding:10px 8px;border-bottom:1px solid var(--edge)}
+.batch-scroll :is(th,td):first-child{text-align:left}
+.batch-scroll th{color:var(--muted)}
+.batch-scroll tfoot{color:var(--mint);font-weight:600}
 .tabs button{background:none;border:0;border-radius:0;padding:9px 5px 11px;color:var(--muted);border-bottom:2px solid transparent}
 .tabs .active{color:#fff;border-color:var(--mint)}
 .team{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}

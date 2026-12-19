@@ -24,7 +24,7 @@ Windows x64 ve Microsoft Edge WebView2 Runtime gerekir. Windows arşivini açıp
 1. `accora.exe` dosyasını aç. **12 profillik önizleme** ile örnek hesapları inceleyebilirsin. Bu modda kayıt ve sağlayıcı çağrıları kapalıdır.
 2. Önizlemeden çık. **Profil ekle** ile sağlayıcıyı seç ve örneğin `sample-dev` adını ver. **Kaydet** yalnızca kaydı oluşturur. **Kaydet ve oturum aç** sağlayıcının kendi giriş aracını açar. Sunulan ekip ve çalışma alanlarını sağlayıcı belirler.
 3. **Projeler → +** üzerinden bir klasör seç. Mevcut klasör yerinde kullanılır. Boş klasör seçeneği yeni bir alt klasör oluşturur. Git seçeneği HTTPS üzerinden tek dalın son sürümünü indirir.
-4. **Genel Bakış** içinde `sample-dev` satırını aç, projeyi seç ve **Projeyi aç** düğmesine bas. Proje içindeki sohbet salt okunur çalışır. **Ayrı terminal** etkileşimli sağlayıcı aracını açar.
+4. **Genel Bakış** içinde `sample-dev` satırını aç, projeyi seç ve **Projeyi aç** düğmesine bas. Normal gönderim salt okunur. Yazma izni varsa **Dosyalara uygula** seçeneği de görünür. **Ayrı terminal** etkileşimli sağlayıcı aracını açar.
 5. İstersen **Rol ekle** ile yönetici, geliştirici veya başka bir rol tanımla. Rolün sağlayıcısı, model kimliği ve hesabı değiştirilebilir. Sabit hesap doluysa başka hesaba geçilmez.
 
 ## Sağlayıcılar
@@ -32,9 +32,9 @@ Windows x64 ve Microsoft Edge WebView2 Runtime gerekir. Windows arşivini açıp
 | Sağlayıcı | Bu sürümdeki işlev |
 | --- | --- |
 | Codex | Ayrı profil klasörleri, giriş, elle kota yenileme, sohbet, terminal ve izinli yerel düzenleme |
-| Claude Code | Ayrı profil klasörleri, giriş, kota sorgusu, salt okunur sohbet ve terminal. Kota bilgisi CLI sürümüne ve planın sunduğu verilere bağlıdır |
+| Claude Code | Ayrı profil klasörleri, giriş, kota sorgusu, sohbet, izinli düzenleme ve terminal. Kota bilgisi CLI sürümüne ve planın sunduğu verilere bağlıdır |
 | Claude Desktop | Komut çalıştırabilen yerel oturumdan harici yönetim. Claude Code kurulumu bu kullanım için gerekli değildir |
-| Gemini | Antigravity CLI ile tek yerel Google hesabı, kota sorgusu, otomatik seçim ve salt okunur sohbet |
+| Gemini | Antigravity CLI ile tek yerel Google hesabı, kota sorgusu, otomatik seçim sohbet ve izinli düzenleme |
 | DeepSeek | Windows `curl.exe` üzerinden isteğe bağlı ücretli API, oturumluk anahtar, bakiye ve doğrudan metin soruları |
 
 Araç varlığı oturum durumunu göstermez. Accora mevcut hesapları içe aktarmaz, eksik araçları kurmaz ve sağlayıcılar arasında mesaj taşımaz. Sağlayıcı sürümleri arasındaki farklılıklar giriş, kota okuma ve oturum sürdürme işlevlerini etkileyebilir.
@@ -116,11 +116,55 @@ Bu örnek için fonksiyonun yerini bilmen gerekmez. Otomatik kapsamda yönetici 
 
 **Fast** profil düzenleme ekranında isteğe bağlıdır ve başlangıçta kapalıdır. Desteklenen model ve planlarda Accora her görev için hızlı hizmet ister. Otomatik seçimdeki görevler ve ayrı terminaller de bu tercihi kullanır. [Codex Fast](https://learn.chatgpt.com/docs/agent-configuration/speed) kotayı daha hızlı tüketebilir. [Claude Fast](https://code.claude.com/docs/en/fast-mode) kullanım kredisi gerektirir ve ekip iznine bağlı olabilir. Hız modunun kabulü sağlayıcıya bağlıdır. Hızlı soru modu Fast seçeneğini açmaz.
 
-**Düzenleme yetkisi** başlangıçta kapalıdır. Projede **Codex düzenlemesine izin ver** seçildiğinde `& $accora edit sample-dev '…'` proje dosyalarını değiştirebilir. Accora, Codex’in kabuk araçlarını, eklentilerini, kancalarını ve alt ajanlarını kapatır. Bu yüzden kabuk gerektiren okuma, test ve kurulum adımları çalışmayabilir. Claude görevlerinde yalnızca dosya okuma ve arama araçları kullanılabilir. Ayrı Claude terminalinde dosya düzenleme de açıktır. Kurulum gerekiyorsa paket adını, amacını ve komutu iste. Komutu inceleyip ayrı olarak onayla.
+### Profil bazlı dosya izinleri
+
+**Profiller → Düzenle → Profil izinleri** bölümünde okuma, mevcut dosyaları düzenleme, yeni dosya oluşturma ve ayrı terminal açma izinlerini seç. Varsayılan olarak yalnızca okuma açıktır. Eski bir sürümden geçerken her profilin izinlerini gözden geçir. **Ayarlar → Dosya yazma** seçeneğini ilgili proje için de aç. CLI kullanımı ayrıca genel ve proje bazlı yerel komut izni gerektirir.
+
+- Normal gönderim ve `run` proje dosyalarını değiştirmez. Açıkça seçtiğin Claude, Gemini veya Codex profiliyle tek görev için **Dosyalara uygula** düğmesini kullan. İsteğe bağlı hedef listesi yazmayı sınırlar. Boş bırakılırsa proje içindeki desteklenen dosyalar kapsam dahilindedir. Okuma kapsamı bu listeden bağımsızdır.
+- CLI örnekleri: `& $accora edit --file src/app.ts sample-dev 'Başlıktaki yazım hatasını düzelt'` veya `& $accora manage --edit --file src/app.ts sample-lead sample-dev 'Başlıktaki yazım hatasını düzelt'`. Birden çok hedef için `--file` seçeneğini tekrarla. Yönetici yalnız yönlendirir. `profiles` çıktısındaki `access` profil ayarlarını, `can_write` geçerli proje iznini de hesaba katar. Başarıda `changed` yazılan yolları listeler.
+- Accora, sağlayıcıya kabuk veya doğrudan yazma aracı vermeden modelin ürettiği değişiklikleri uygular. Yalnız var olan klasörlerde desteklenen UTF-8 metin ve kod dosyaları, görev başına en çok 24 işlem ve dosya başına 2 MiB. Silme, üzerine yeni dosya oluşturma, gizli yollar ve bağlantılar desteklenmez. Eski metin tam bir kez eşleşmeli. Dosya izinleri kodun güvenliğini garanti etmez. Derlemeden önce farkı incele.
+- Codex proje görevlerinde Accora ile gelen [yerel MCP aracı](https://developers.openai.com/codex/mcp/) dosya okur, klasör listeler ve metin arar. Her istekte profil iznini kontrol eder, ayrı kayıtlı alt projeleri atlar ve çıktı miktarını sınırlar. Ağ bağlantı noktası açmaz, ayrı kurulum gerektirmez. Büyük klasörlerde arama eksik kalabilir. Gerekirse daha dar bir klasör seç. Her araç çağrısı ek giriş ve önbellek tüketimi oluşturabilir.
 
 **Claude Desktop** kendi komutlarını Accora’ya uğramadan çalıştırabilir. Yerel projede `.claude/settings.local.json` içindeki `permissions.ask` listesine `Bash` ve `PowerShell` ekle. Manuel modda, komutu inceledikten sonra yalnızca o çalıştırmaya izin ver. Proje kuralları diğer programları veya makinenin tamamını kapsamaz. Dosya değişiklikleri sonraki bir derlemenin bağımlılıklarını değiştirebilir.
 
 Yerel komutlar çalışma klasörüne göre izin kontrolü yapar. Aynı Windows kullanıcısıyla çalışan başka programlar da izinli klasörden bu komutları çağırabilir. Bu özellik uygulama kimliği doğrulamaz. İç içe projelerde en derindeki kayıt geçerlidir.
+
+Tek seferlik CLI görevlerinde ve oturumsuz düzenlemelerde Codex ve Claude daha kısa temel talimatlar kullanır. Bu, yanıt kalitesini etkileyebilir. Profil izinleri ve proje araçları aynı kalır. Codex, yolları bilinen dört dosyayı tek `read_file` çağrısında okuyabilir. Gemini, model veya çaba düzeyi seçilmemişse 4 KiB’a kadar tek bir dosyaya yönelik kısa ve doğrudan düzenlemelerde düşük çaba kullanır. Sağlayıcının standart ayarları için `& $accora edit --full-context --file src/app.ts sample-dev 'Başlığı düzelt'` komutunu kullanabilirsin. Normal proje sohbetleri ve ayrı terminaller mevcut ayarlarını korur.
+
+## Yeni projeyi yerel komutla bağlama
+
+**Ayarlar → Harici yönetici → Yerel komutlara izin ver** açıkken yeni projenin kökünde çalıştır. Komut başka bir klasör yolu kabul etmez. Sürücü kökünü veya mevcut bir projeyle iç içe geçen klasörü kaydetmez.
+
+```powershell
+& $accora project check --edit --create --profile 'Example dev'
+& $accora project add --edit --create --profile 'Example dev'
+& $accora profiles
+```
+
+`check` kayıt yapmaz. `add` için önceden verilmiş, aynı klasör, profil listesi ve izinlere ait tek kullanımlık onay varsa tüketilir. Aksi durumda Windows onay penceresi açılır. `--approved-only` ile pencere açmadan eksik onayda durur. Ön onay, yerel Accora veri dizinindeki `project-once.json` dosyasında en fazla 24 saat geçerli bir istek olarak tutulur. Kayıt yapıldığında proje izinleri sen değiştirene kadar sürer. Onay aynı Windows hesabındaki yerel işlemler arasında ortaktır. Bu komut belirli bir uygulamanın kimliğini doğrulamaz.
+
+Varsayılan salt okunurdur. `--profile` tekrarlanabilir. Atlanırsa tüm projelere açık, okuma izinli Claude, Codex ve Gemini profilleri seçilir. `--edit` mevcut profilin düzenleme yetkisini gerektirir. `--create` sadece o proje için yeni dosya oluşturma izni verir. Kapsamı **Ayarlar → Harici yönetici → Profil izinleri** üzerinden değiştir. Bu projelerde ayrı terminal kapalıdır. Kaydı tekrarlamak mevcut izinleri genişletmez. Diğer yerel programların Accora dışındaki erişimleri bu ayarlarla yönetilmez.
+
+## Ekip görevi ve tüketim raporu
+
+Projede **Ekip görevi** sekmesini aç. Yönetici ve çalışanlar için proje okuma izni olan Claude, Codex veya Gemini profilleri kullan. Otomatik seçime katılan çalışanlar başta işaretlidir. **Tümünü seç** diğer uygun profilleri de dahil eder. Onay ekranında hesapları ve Fast işaretlerini kontrol et. Aynı istek ve gerekli önceki sonuçlar seçilen sağlayıcılara gider.
+
+Yönetici tek çağrıda her çalışana bir görev verir. Accora en fazla 24 çalışanı bağımlılık sırasına ve eş zamanlı ajan ayarına göre gruplar. Başarısız göreve bağlı işler atlanır. Otomatik tekrar veya başka hesaba geçiş yoktur. Durduğunda tamamlanmış değişiklikler korunur. **Tamamlandı** görevin sonuç döndürdüğünü gösterir. Kodun doğruluğu ayrıca sınanmalıdır.
+
+Varsayılan erişim salt okunurdur. **Dosyalara uygula** açıkken yönetici her yazılacak dosyayı tek bir çalışana atar. Profilde gerekli düzenleme veya oluşturma izni ve projede yazma izni olmalıdır. Yeni klasör, paket kurulumu ve terminal komutu desteklenmez. Geçersiz planlarda çalışanlar çağrılmaz.
+
+```powershell
+& $accora team --all 'Example lead' 'Hata yollarını ve eksik testleri inceleyin.'
+& $accora team --edit --worker 'Example dev' --worker 'Example reviewer' 'Başlığı düzeltin ve sonucu inceleyin.'
+& $accora report
+& $accora stop-team 42
+```
+
+`--all`, otomatik seçim ayarından bağımsız olarak proje erişimi olan tüm desteklenen çalışanları açıkça seçer. `--budget N` kalan bütçeyi sıradaki grup içinde paylaştırır. Tek bir çağrı bütçeyi aşabilir. Tüketim bilinmiyorsa bütçeli çalışmada yeni grup başlamaz. `--full-context` standart sağlayıcı talimatlarını korur.
+
+Rapor yönetici dahil bildirilen toplamları kullanır. Codex önbelleği girişten ayrılır. Gemini önbelleği ve düşünme tokenları toplamla örtüşebilir. Eksik ölçümler çizgiyle gösterilir. Araçların döndürdüğü dosya metni ve kaydedilen tam dosya boyutu bayt cinsindendir. Windows işlem grubu ölçümleri CPU süresini, en yüksek ayrılmış bellek miktarını ve borular dahil giriş/çıkışı gösterir. Fiziksel disk trafiği veya abonelik ücreti bu değerlerden hesaplanamaz.
+
+Yerel geçmiş açıksa proje başına yalnızca son ekip raporunun sayaçları, kimlikleri ve durumları saklanır. Görevler, yollar ve yanıtlar yalnızca ilk sonuçta bulunur. Sağlayıcıların kendi kayıt ayarları ayrıdır.
 
 ## Kaynaklar ve veriler
 

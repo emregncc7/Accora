@@ -30,6 +30,8 @@ Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 | Gemini | `agy.exe` | Una sesión local compartida de Google, cuotas y revisión |
 | DeepSeek | Windows `curl.exe` | API de pago, saldo y preguntas de texto directas |
 
+En **Permisos del perfil** elige lectura, edición, creación y terminal por separado. Activa **Escribir archivos** también en el proyecto. Claude, Gemini y Codex escriben solo con **Aplicar a archivos**, `edit` o `manage --edit`. Usa `--file` para limitar las rutas de escritura.
+
 Accora no instala herramientas. La selección automática requiere cuotas recientes de cinco horas y semanal. Una cuenta fijada a un rol se mantiene aunque se agote su cuota. El modo Fast puede aumentar el consumo.
 
 El verde indica una medición de los últimos 15 minutos, el amarillo una antigua, el rojo una cuota agotada o un error y el gris la falta de datos. Antes de la tarea, Accora comprueba las cuotas desactualizadas de las cuentas implicadas.

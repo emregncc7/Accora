@@ -43,7 +43,13 @@ const locale=()=>Object.hasOwn(languages,cfg?.language)?cfg.language:'tr'
 const tr=(turkish,english)=>locale()==='tr'?turkish:translate(english,locale())
 const profile = id => cfg.profiles.find(p=>p.id===+id)
 const project = () => cfg.projects.find(p=>p.id===pid)
-const allowed = id => cfg.profiles.filter(p=>!p.project || p.project===id)
+function allowed(id){
+  const list=cfg.profiles.filter(p=>!p.project||p.project===id)
+  const grants=cfg.projects.find(q=>q.id===id)?.grants
+  if(!grants)return list
+  return list.filter(p=>grants[p.id]&&permissions(p).read&&supportsQuota(p)).map(p=>({...p,
+    access:{read:true,edit:grants[p.id].edit&&permissions(p).edit,create:grants[p.id].create,terminal:false}}))
+}
 const choices = ps => ps.map(p=>[p.id,`${p.name} · ${p.provider}`])
 const dialogs = $('modal')
 const chats = new Map()
@@ -98,6 +104,15 @@ window.addEventListener('resize',hideHelp)
 function localizedError(error){
   if(locale()==='tr')return String(error)
   const messages={
+    'Dosya görev kapsamının dışında.':'The file is outside the task scope.',
+    'Bu profil için proje okuma izni kapalı.':'Project read access is off for this profile.',
+    'Profil bu dosya işlemine kapalı.':'Profile does not allow this file operation.',
+    'Güvenli bir proje kaynak dosyası seçin.':'Choose a safe project source file.',
+    'Eski metin dosyada tek bir yerde eşleşmedi. Değişiklik uygulanmadı.':'The original text must match exactly once. Nothing was applied.',
+    'Model geçerli bir değişiklik listesi döndürmedi.':'Invalid change list from the model.',
+    'Hedef dosya zaten var.':'File already exists.',
+    'Görev sırasında izinler değişti. Dosyalara yazılmadı.':'Access changed during the task. No files were written.',
+    'Bütçe aşıldı. Dosyalara yazılmadı.':'Budget exceeded. No files were written.',
     'DeepSeek API yanıt vermedi. Anahtarı, bakiyeyi ve bağlantıyı kontrol edin.':'DeepSeek API request failed. Check the key, balance and connection.',
     'DeepSeek API anahtarını bu oturum için bağlayın.':'Connect a DeepSeek API key for this session.',
     'DeepSeek yalnızca doğrudan metin sorularını destekler.':'Select DeepSeek directly for text-only questions.',
@@ -445,6 +460,8 @@ function availability(brand){
   if(brand==='Gemini')return tr('Antigravity CLI tek yerel Google oturumu kullanır. Girişten sonra Gemini grubunun 5 saatlik ve haftalık kotaları sorgulanır.','Antigravity CLI uses a single local Google session. Accora checks the Gemini 5-hour and weekly quotas after sign-in.')
   return tr('Hesabını ve varsa ekibini sağlayıcı penceresinde seç. Giriş tamamlanınca Accora bu profilin kotasını bir kez sorgular.','Select your account and team in the provider window. Once you sign in, Accora checks this profile’s quota once.')
 }
+const permissions=p=>p?.access||{read:true,edit:false,create:false,terminal:false}
+const canWrite=(p,q)=>p && p.provider!=='DeepSeek' && q?.allow_edits && permissions(p).read && (permissions(p).edit||permissions(p).create)
 function profileForm(p={}){
   const editing=!!p.id
   let brand=p.provider||'Codex'
@@ -457,6 +474,14 @@ function profileForm(p={}){
         ${toggle('star',tr('Favorilere ekle','Add to favorites'),p.favorite)}
         <div class="field"><label for="auto">${tr('Otomatik hesap seçimine katıl','Include in automatic selection')}</label><input type="checkbox" id="auto" ${checked(p.automatic)}></div>
         <div id="speed">${toggle('fast',tr('Fast · ek tüketim','Fast · extra usage'),p.fast)}<small id="speed-info"></small></div>
+        <details id="access-panel" class="permissions">
+          <summary>${tr('Profil izinleri','Profile permissions')} · <span id="access-info"></span></summary>
+          ${toggle('access-read',tr('Proje dosyalarını oku','Read project files'),permissions(p).read)}
+          ${toggle('access-edit',tr('Mevcut dosyaları düzenle','Edit existing files'),permissions(p).edit)}
+          ${toggle('access-create',tr('Yeni dosya oluştur','Create files'),permissions(p).create)}
+          ${toggle('access-terminal',tr('Ayrı terminal aç','Open separate terminal'),permissions(p).terminal)}
+          <small>${tr('Yazmak için proje izni de gerekir. Görevlerde kabuk, kurulum, dosya silme, sunucu ve GitHub komutları kapalıdır.','Writing also needs project permission. Shell, installs, file deletion, server and GitHub commands are disabled for tasks.')}</small>
+        </details>
         <div class="actions"><button id="save-profile" data-action="save-profile">${tr('Kaydet','Save')}</button><button class="primary" id="login" data-action="save-login">${tr('Kaydet ve oturum aç','Save and sign in')}</button></div>
       </div>
       <div class="panel preview stack"><div id="portrait"></div><strong id="preview-name"></strong><div id="preview-brand"></div><small id="preview-scope"></small></div>
@@ -465,8 +490,25 @@ function profileForm(p={}){
     $('preview-name').textContent=$('name').value||tr('Profil adı','Profile name')
     $('preview-scope').textContent=$('scope').selectedOptions[0].text
   }
+  const rights=['read','edit','create','terminal']
+  function syncAccess(){
+    const read=$('access-read').checked
+    for(const k of rights.slice(1)){
+      const field=$('access-'+k)
+      field.disabled=!read
+      if(!read)field.checked=false
+    }
+    $('access-info').textContent=!read?tr('Yalnızca metin','Text only'):
+      $('access-edit').checked||$('access-create').checked?tr('Yazma açık','Writing enabled'):tr('Salt okunur','Read only')
+  }
+  for(const k of rights)$('access-'+k).onchange=syncAccess
   function select(value){
-    if(value!==brand)$('fast').checked=false
+    if(value!==brand){
+      $('fast').checked=false
+      for(const k of rights)$('access-'+k).checked=k==='read'
+    }
+    $('access-panel').hidden=value==='DeepSeek'
+    syncAccess()
     brand=value
     $('speed').hidden=!['Codex','Claude'].includes(brand)
     $('speed-info').textContent=brand==='Claude'?tr('Otomatik görevler dahil, desteklenen modellerde kullanım kredisi harcar. Ekip izni gerekebilir.','Uses credits on supported models, including automatic assignments. Team approval may be required.'):
@@ -491,6 +533,7 @@ function profileForm(p={}){
   for(const key of ['save-profile','login']){
     $(key).onclick=()=>guard($(key),async()=>{
       const data={...p,name:$('name').value.trim(),provider:brand,project:+$('scope').value,
+        access:Object.fromEntries(rights.map(k=>[k,brand!=='DeepSeek'&&$('access-'+k).checked])),
         favorite:$('star').checked,automatic:!$('auto').disabled&&$('auto').checked,fast:!$('speed').hidden&&$('fast').checked}
       await save(c=>{
         if(editing) c.profiles[c.profiles.findIndex(a=>a.id===p.id)]=data
@@ -578,6 +621,29 @@ async function createProject(){
   await save(c=>c.projects.push({name,path}))
   go('project',cfg.projects.at(-1).id)
 }
+function projectGrants(q){
+  const scoped=q.grants!=null
+  const key='grants-'+q.id
+  const rows=cfg.profiles.filter(p=>supportsQuota(p)&&permissions(p).read&&(!p.project||p.project===q.id)).map(p=>{
+    const a=permissions(p), g=scoped?q.grants[p.id]:a
+    const modes=[['off',tr('Kapalı','Off')],['read',tr('Salt okunur','Read only')],['create',tr('Yeni dosya oluştur','Create files')]]
+    if(a.edit)modes.push(['edit',tr('Mevcut dosyaları düzenle','Edit existing files')],['both',tr('Düzenle ve oluştur','Edit and create')])
+    const value=!g?'off':g.create?(g.edit&&a.edit?'both':'create'):g.edit&&a.edit?'edit':'read'
+    return `<label class="field"><span>${esc(p.name)}</span><select data-grant="${p.id}">${options(modes,value)}</select></label>`
+  }).join('')
+  return `<details class="permissions"><summary>${tr('Profil izinleri','Profile permissions')} · ${esc(q.name)}</summary>
+    ${scoped?'':toggle(key,tr('Projeye özel izinler','Project-specific permissions'),false)}
+    <small>${tr('Yalnız seçili hesaplar. Oluşturma izni bu projeye özeldir. Ayrı terminal kapalıdır.','Only selected accounts. File creation is local to this project. Separate terminals are disabled.')}</small>
+    <div id="${key}-list" ${scoped?'':'hidden'}>${rows}</div></details>`
+}
+function collectGrants(p){
+  if(p.grants==null && !$('grants-'+p.id)?.checked)return
+  const grants={}
+  for(const el of $('grants-'+p.id+'-list').querySelectorAll('[data-grant]')){
+    if(el.value!=='off')grants[el.dataset.grant]={edit:['edit','both'].includes(el.value),create:['create','both'].includes(el.value)}
+  }
+  p.grants=grants
+}
 function settings(){
   const number=(id,title,value,min,max)=>`<label class="field">${title}<input type="number" id="${id}" value="${value}" min="${min}" max="${max}" required></label>`
   $('page').innerHTML=heading(tr('Ayarlar','Settings'),`<button class="primary" data-action="save-settings">${tr('Kaydet','Save')}</button>`)+`
@@ -594,8 +660,8 @@ function settings(){
         ${toggle('external',tr('Yerel komutlara izin ver','Allow local commands'),cfg.external)}
         <small>${tr('Claude Desktop gibi yerel uygulamalar izinli klasörlerden komut çalıştırabilir. İzin aynı Windows kullanıcısının diğer işlemlerini de kapsar.','Local apps such as Claude Desktop can run commands from approved folders. Other processes under the same Windows account also receive access.')}</small>
         ${cfg.projects.map(p=>toggle('allow'+p.id,esc(p.name),p.external)+
-          `<div id="editbox${p.id}" ${p.external?'':'hidden'}>${toggle('edit'+p.id,tr('Codex düzenlemesine izin ver','Allow Codex edits'),p.allow_edits)}
-          <small>${tr('Yerel edit komutu proje dosyalarını değiştirebilir. Accora, Codex’in kabuk araçlarını kapatır. Claude Desktop’ın kendi komut izinleri ayrıdır.','The local edit command can modify project files. Accora disables Codex shell tools. Claude Desktop has separate command permissions.')}</small></div>`).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
+          toggle('edit'+p.id,tr('Dosya yazma','Write files')+' · '+esc(p.name),p.allow_edits)+projectGrants(p)).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
+        <small>${tr('Dosya yazma yalnızca izinli profiller ve açık düzenleme görevleri için geçerlidir. Yerel komutlar ayrıca etkinleştirilir.','Writing requires profile permission and an explicit edit task. Local commands are enabled separately.')}</small>
         <button data-action="guide">${tr('Komut örneği','Command example')}</button></section>
       <section class="panel"><h2 class="row">${icon('folder')} ${tr('Yerel veriler','Local data')}</h2>
         ${number('history',tr('Saklanacak görev durumu','Task records to retain'),cfg.history,0,500)}
@@ -606,10 +672,8 @@ function settings(){
         <small>${tr('Accora eksik araçları otomatik kurmaz. Araç bulunması, oturumun açık olduğu anlamına gelmez.','Accora never installs missing tools automatically. A detected tool may still require sign-in.')}</small></section>
     </div>`
   for(const p of cfg.projects){
-    $('allow'+p.id).onchange=()=>{
-      $('editbox'+p.id).hidden=!$('allow'+p.id).checked
-      if(!$('allow'+p.id).checked)$('edit'+p.id).checked=false
-    }
+    const key='grants-'+p.id
+    if($(key))$(key).onchange=()=>{$(key+'-list').hidden=!$(key).checked}
   }
 }
 function guide(){
@@ -652,10 +716,132 @@ function context(){
   const chosen=role?role.model:model
   const manager=!role && p && supportsQuota(p) && managerId ? allowed(pid).find(a=>a.id===managerId && a.id!==id && a.provider==='Claude') : null
   const scope=manager && p.provider!=='Codex' && review!=='text'?review:''
-  const quick=p?.provider==='DeepSeek'||(manager?review==='text':quickMode) && ['Claude','Gemini'].includes(p?.provider)
+  const quick=p?.provider==='DeepSeek'||(!permissions(p).read||(manager?review==='text':quickMode)) && ['Claude','Gemini'].includes(p?.provider)
   const focus=!quick && (!manager||scope==='manual') && ['Claude','Gemini'].includes(p?.provider) ? ($('code-focus')?.value||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : []
   const key=JSON.stringify([pid,role?.name,p?.id,chosen,quick,manager?.id,scope,focus])
   return {q,role,p,key,chosen,quick,manager,focus,scope}
+}
+const teamResults=new Map(), pendingTeams=new Set()
+const teamState=s=>({
+  unused:tr('Seçilmedi','Not selected'),
+  running:tr('Çalışıyor…','Running…'),stopping:tr('Durduruluyor','Stopping'),stopped:tr('Durduruldu','Stopped'),
+  queued:tr('Sırada','Queued'),finished:tr('Tamamlandı','Finished'),blocked:tr('Atlandı','Skipped'),
+  failed:tr('Başarısız','Failed'),interrupted:tr('Kesildi','Interrupted')
+})[s]||'—'
+function teamView(q){
+  const profiles=allowed(q.id).filter(p=>supportsQuota(p)&&permissions(p).read&&state.tools[p.provider])
+  const lead=profiles.find(p=>p.id===managerId)||profiles.find(p=>p.provider==='Claude')||profiles[0]
+  const locked=pendingTeams.has(q.id)
+  $('page').insertAdjacentHTML('beforeend',`<section class="panel stack" id="batch-input">
+    ${profiles.length<2?tr('En az iki uygun profil gerekli.','At least two eligible profiles are required.'):`
+    <div class="spread wrap">${pick('batch-lead',tr('Yönetici','Manager'),choices(profiles),lead.id)}
+    <label class="stack">${tr('Token bütçesi','Token budget')}<input id="batch-budget" type="number" min="1" max="9007199254740991" step="1" placeholder="${tr('Sınırsız','Unlimited')}"></label></div>
+    <details class="permissions"><summary>${tr('Çalışanlar','Workers')} · <span id="batch-count"></span></summary>
+      <div class="actions"><button id="batch-all" class="compact">${tr('Tümünü seç','Select all')}</button><button id="batch-none" class="compact">${tr('Seçimi temizle','Clear selection')}</button></div>
+      <div id="batch-members"></div></details>
+    <textarea id="batch-text" rows="3" placeholder="${tr('Hedefi ve kabul koşullarını yaz…','Describe the goal and acceptance criteria…')}"></textarea>
+    ${toggle('batch-auto',tr('Çalışanları yönetici seçsin','Let the manager choose workers'),true)}
+    <small>${tr('Otomatik seçim kota yedeğini korur. Kapalıyken her seçili profil bir görev alır.','Auto selection respects quota reserves. Turn it off to use every checked worker.')} · ${tr('Eş zamanlı','Parallel')} ${cfg.parallel}</small>
+    ${q.allow_edits?toggle('batch-retry',tr('Uygulanamayan düzenlemeyi bir kez tekrarla','Retry a rejected patch once'),false):''}
+    <div class="spread wrap">${q.allow_edits?toggle('batch-edit',tr('Dosyalara uygula','Apply to files'),false):`<small>${tr('Salt okunur','Read only')}</small>`}
+    <button id="batch-start" class="primary">${tr('Ekibe dağıt','Dispatch tasks')}</button></div>`}
+  </section><section class="panel stack" id="batch-report" hidden></section>`)
+  const last=!demo&&teamResults.get(q.id)
+  if(last)paintTeam(last)
+  if(!demo)watchTeam(q.id,$('batch-report'))
+  if(!$('batch-lead'))return
+  const selectedWorkers=()=>[...document.querySelectorAll('#batch-members input:checked')].map(el=>+el.value)
+  const count=()=>{$('batch-count').textContent=selectedWorkers().length+' / '+(profiles.length-1)}
+  function members(){
+    $('batch-members').innerHTML=profiles.filter(p=>p.id!==+$('batch-lead').value).map(p=>{
+      const a=permissions(p), grants=canWrite(p,q)?[a.edit&&tr('Mevcut dosyaları düzenle','Edit existing files'),a.create&&tr('Yeni dosya oluştur','Create files')].filter(Boolean).join(' · '):tr('Salt okunur','Read only')
+      return `<label class="field"><span>${esc(p.name)} · ${provider(p.provider)}<br><small>${grants}${p.fast?' · Fast':''}</small></span><input type="checkbox" value="${p.id}" ${checked(p.automatic)}></label>`
+    }).join('')
+    count()
+  }
+  $('batch-lead').onchange=members
+  members()
+  $('batch-members').onchange=count
+  for(const k of ['all','none'])$('batch-'+k).onclick=()=>{for(const el of $('batch-members').querySelectorAll('input'))el.checked=k==='all';count()}
+  $('batch-start').disabled=locked
+  $('batch-start').onclick=()=>{
+    const prompt=$('batch-text').value.trim(),workers=selectedWorkers()
+    if(!prompt||!workers.length||!$('batch-budget').reportValidity())return notice(tr('Görev ve çalışan seçin.','Choose workers and enter a task.'))
+    const payload={project:q.id,manager:+$('batch-lead').value,workers,prompt,budget:Number($('batch-budget').value),edit:!!$('batch-edit')?.checked,
+      auto:$('batch-auto').checked,retry_failed:!!$('batch-retry')?.checked}
+    modal(tr('Ekip görevi','Team task'),`<strong>${esc(q.name)} · ${esc(profile(payload.manager).name)}</strong>
+      <p>${workers.map(i=>esc(profile(i).name)+(profile(i).fast?' · Fast':'')).join(', ')}</p>
+      <p class="accent">${payload.edit?tr('Yönetici dosyaları seçer. Profil ve proje izinleri geçerlidir.','The manager selects write targets. Project and profile permissions apply.'):tr('Salt okunur','Read only')}</p>
+      <small>${payload.auto?tr('Yönetici, otomatik seçime açık adaylardan seçim yapar. Bir adım bütçeyi aşabilir.','The manager chooses from auto-enabled candidates. A step may exceed the budget.'):tr('İstek tüm seçili profillere gider. Bir adım bütçeyi aşabilir.','All selected profiles receive the request. One step can exceed the budget.')}</small>
+      <button class="primary" id="batch-go">${tr('Ekibe dağıt','Dispatch tasks')}</button>`)
+    $('batch-go').onclick=()=>{dialogs.close();sendTeam(payload).catch(notice)}
+  }
+}
+async function sendTeam(payload){
+  const id=payload.project
+  if(pendingTeams.has(id)||demo)return
+  pendingTeams.add(id)
+  teamResults.delete(id)
+  if($('batch-start'))$('batch-start').disabled=true
+  try{
+    const work=api('team',payload)
+    watchTeam(id,$('batch-report'))
+    poll()
+    const result=await work
+    teamResults.set(id,result)
+    if(!demo&&pid===id)paintTeam(result)
+  }finally{
+    pendingTeams.delete(id)
+    if(!demo){
+      const snapshot=await api('load')
+      if(snapshot.config.revision>=cfg.revision)use(snapshot)
+      if(pid===id&&$('batch-start'))$('batch-start').disabled=false
+      paintRuns()
+    }
+  }
+}
+async function watchTeam(id,target){
+  try{
+    while(!demo&&target&&target===$('batch-report')&&pid===id){
+      const report=await api('report',{id})
+      if(demo||target!==$('batch-report')||pid!==id)return
+      const local=teamResults.get(id)
+      if(report&&(!local||report.id>local.id))paintTeam(report)
+      if(!pendingTeams.has(id)&&!active(report||{}))return
+      await new Promise(resolve=>setTimeout(resolve,1400))
+    }
+  }catch(e){notice(e)}
+}
+function paintTeam(r){
+  const box=$('batch-report')
+  if(!box||!r?.rows)return
+  const fmt=v=>v==null?'—':v.toLocaleString(locale())
+  const metrics=x=>[x.tokens,x.input,x.output,x.cache_read,x.cache_write,x.thinking,x.tool_calls,x.read_result_bytes,x.written_bytes].map(v=>`<td>${fmt(v)}</td>`).join('')
+  const fields=[tr('Profil','Profile'),tr('Durum','Status'),'Token',tr('Giriş','Input'),tr('Çıkış','Output'),'Cache ↓','Cache ↑',tr('Düşünme','Reasoning'),tr('Araç','Tools'),tr('Okunan B','Read B'),tr('Yazılan B','Written B')]
+  box.hidden=false
+  if($('batch-start'))$('batch-start').disabled=active(r)||pendingTeams.has(pid)
+  box.innerHTML=`<div class="spread wrap"><h2>${tr('Tüketim raporu','Usage report')} #${r.id}</h2>
+    ${active(r)?`<button class="danger compact" data-action="stop-team" data-id="${r.id}" ${disabled(r.state==='stopping')}>${tr('Ekibi durdur','Stop team')}</button>`:`<small>${fullTime(r.started)}</small>`}</div>
+    <div class="spread wrap"><span>${teamState(r.state)} · ${r.finished}/${r.workers} · ${tr('Tekrar','Retries')} ${r.retries}</span>
+      <strong class="accent">${fmt(r.total.tokens)}${r.budget?' / '+fmt(r.budget):''} token</strong></div>
+    ${r.error?`<p class="error">${esc(r.error)}</p>`:''}
+    ${r.unknown?`<small class="q-old">${tr('Tüketimi bilinmeyen çağrılar','Calls with unknown usage')} · ${r.unknown}</small>`:''}
+    <div class="batch-scroll"><table><thead><tr>${fields.map(x=>'<th>'+x+'</th>').join('')}</tr></thead><tbody>
+    ${r.rows.map((a,i)=>`<tr><td>${i?i+' · ':''}${esc(profile(a.profile)?.name||'#'+a.profile)}${i?'':' · '+tr('Yönetici','Manager')}</td><td>${teamState(a.state)}</td>${metrics(a)}</tr>`).join('')}
+    </tbody><tfoot><tr><td colspan="2">${tr('Toplam','Total')}</td>${metrics(r.total)}</tr></tfoot></table></div>
+    <small>${tr('— bilinmiyor. Cache ve düşünme toplamla örtüşebilir. I/O tüm işlem trafiğidir.','— means unknown. Cache and reasoning can overlap totals. I/O includes all process transfers.')} ${tr('Okunan B, dosya aracından dönen metindir. Yazılan B, uygulanan dosyaların tam boyutudur.','Read B counts returned file text. Written B counts whole files saved.')}</small>
+    ${r.rows.map((a,i)=>{
+      const w=a.resources
+      const text=[a.reason,a.task,a.error,a.answer].filter(Boolean).join('\n')
+      const quota=k=>{
+        const pct=n=>n==null?'—':fmt(Math.round(n*100)/100)+'%'
+        return pct(a.before?.[k]?.used)+' → '+pct(a.after_quota?.[k]?.used)+(a.delta?.[k]!=null?' (+'+fmt(a.delta[k])+')':'')
+      }
+      return `<details class="permissions"><summary>${esc(profile(a.profile)?.name||'#'+a.profile)} · ${fmt(a.elapsed_ms)} ms${a.after?.length?' · ← '+a.after.join(', '):''}</summary>
+      <small>${w?`CPU ${fmt(w.cpu_ms)} ms · Peak commit ${fmt(w.peak_commit)} B · I/O ↓${fmt(w.io_read)} ↑${fmt(w.io_write)} B · `:''}${tr('Okuma','Reads')} ${fmt(a.read_calls)} · ${tr('Yazılan dosyalar','Files written')} ${fmt(a.written_files)}</small>
+      ${a.run?`<p class="setting-note">${tr('Düşünme','Reasoning')} · ${esc(a.effort||'—')} · ${tr('5 saat','5 hours')} ${quota('short')} · ${tr('Haftalık','Weekly')} ${quota('weekly')}${a.retry_of?' · '+tr('Tekrar','Retries')+' #'+a.retry_of:''}</p>`:''}
+      ${text?`<pre class="example">${esc(text)}</pre>`:''}</details>`
+    }).join('')}`
 }
 function workspace(){
   const {q,role,p,chosen}=context()
@@ -663,19 +849,21 @@ function workspace(){
   $('page').innerHTML=heading(q.name,tools)+`
     <div class="tabs">
       <button data-action="chat" class="${tab==='chat'?'active':''}">Terminal</button>
+      <button data-action="batch" class="${tab==='batch'?'active':''}">${tr('Ekip görevi','Team task')}</button>
       <button data-action="team" class="${tab==='team'?'active':''}">${tr('Ekibim','My team')} · ${q.roles.length}</button>
       <span class="grow"></span><button data-action="reload">${icon('refresh')} ${tr('Yenile','Refresh')}</button>
-    </div>`+(q.roles.length?`<div class="team">${q.roles.map((r,i)=>{
+    </div>`+(tab!=='batch'&&q.roles.length?`<div class="team">${q.roles.map((r,i)=>{
       const a=profile(r.profile||state.suggestions[`${pid}:${r.provider}`])
       return `<button class="role ${i===roleIndex?'active':''}" data-action="${tab==='team'?'role-form':'select-role'}" data-id="${i}" style="--tone:${colors[r.provider]}" title="${esc([r.name,r.model,a?.name].filter(Boolean).join(' · '))}">
         ${kitten(r.provider)}<span class="grow"><strong>${esc(r.name)}</strong><b>${r.provider==='Desktop'?'Claude Desktop':esc(r.provider)}</b>
         <small>${r.provider==='Desktop'?tr('Harici','External'):esc(a?.name||tr('Otomatik','Automatic'))}</small></span><i class="dot"></i></button>`
     }).join('')}</div>`:'')+`<div id="runs"></div>`
+  if(tab==='batch'){teamView(q);paintRuns();return}
   if(tab==='team'){
     $('page').insertAdjacentHTML('beforeend',`<div class="panel stack"><h2>${q.roles.length?tr('Düzenlemek için bir rol seç','Select a role to edit'):tr('Bu projede henüz rol yok','No roles in this project yet')}</h2>
       <p class="muted">${tr('Doğrudan bir hesapla çalışabilir veya istediğin rolleri ekleyebilirsin. Yönetici isteğe bağlıdır.','Use an account directly or add roles. A manager is optional.')}</p><div class="actions"><button data-action="role-form" data-id="-1">${tr('Rol ekle','Add role')}</button><button data-action="chat">${tr('Terminale dön','Back to terminal')}</button></div></div>`)
   }else{
-    const managers=!role && p && state.tools.Claude ? allowed(pid).filter(a=>a.provider==='Claude' && a.id!==p.id) : []
+    const managers=!role && p && state.tools.Claude ? allowed(pid).filter(a=>a.provider==='Claude' && a.id!==p.id && permissions(a).read && permissions(p).read) : []
     const header=`<div class="termbar"><div class="row wrap"><span class="accent">${icon('term')}</span>
       ${role?`<strong>${esc(role.name)}</strong><small>${esc(p?.name||role.provider)}${chosen?' · '+esc(chosen):''}</small><button class="compact" data-action="direct">${tr('Hesap seç','Select account')}</button>`:
         `<select aria-label="${tr('Profil','Profile')}" id="direct">${options([[0,tr('Hesap seç','Select account')],...choices(allowed(pid))],selected)}</select>
@@ -683,9 +871,9 @@ function workspace(){
       ${managers.length && supportsQuota(p)?`<select id="manager" aria-label="${tr('Hafif yönetici','Lightweight manager')}" title="${tr('Claude görevi bir kez yönlendirir. İki profil de token kullanır.','Claude routes the task once. Both profiles use tokens.')}">
         <option value="0">${tr('Yönetici yok','No manager')}</option><optgroup label="${tr('Hafif yönetici','Lightweight manager')}">${options(managers.map(a=>[a.id,tr('Yönetici · ','Manager · ')+a.name]),managerId)}</optgroup></select>`:''}
       </div><div class="actions">${role?`<button class="compact" data-action="role-form" data-id="${roleIndex}">${tr('Rolü düzenle','Edit role')}</button>`:''}
-      ${p&&state.tools[p.provider]?`<button class="compact" data-action="terminal">${tr('Ayrı terminal','Separate terminal')}</button>`:''}</div></div>`
+      ${p&&permissions(p).terminal&&state.tools[p.provider]?`<button class="compact" data-action="terminal">${tr('Ayrı terminal','Separate terminal')}</button>`:''}</div></div>`
     const deep=p?.provider==='DeepSeek'
-    const ready=deep?!role&&!!state.deepseek?.[p.id]:p&&state.tools[p.provider]&&supportsQuota(p)
+    const ready=deep?!role&&!!state.deepseek?.[p.id]:p&&(permissions(p).read||p.provider!=='Codex')&&state.tools[p.provider]&&supportsQuota(p)
     let content
     if(ready){
       content=`<div class="log" id="log" role="log"></div>
@@ -694,6 +882,7 @@ function workspace(){
           <button class="icon primary" aria-label="${tr('Gönder','Send')}" data-action="send">${icon('send')}</button></div>
           ${deep?`<small class="q-old">${tr('DeepSeek · Ücretli API','DeepSeek · Paid API')} · ${tr('Yalnızca bu mesaj gönderilir. Dosya ve geçmiş eklenmez. Yanıt en fazla 1.024 token. API kullanımı ücretlidir.','Only this message is sent. No files or history. Replies are capped at 1,024 tokens. API charges apply.')}</small>`:''}
           <div class="spread wrap"><small id="stats"></small><div class="actions">
+            ${!role && canWrite(p,q)?`<button class="compact" data-action="write-task">${tr('Dosyalara uygula','Apply to files')}</button>`:''}
             ${['Claude','Gemini'].includes(p.provider)?`<button class="compact" data-action="quick">${tr('Hızlı soru','Quick question')}</button>`:''}
             <select id="task-scope" class="compact" aria-label="${tr('Görev kapsamı','Task scope')}" hidden><option value="auto">${tr('Otomatik','Automatic')}</option><option value="economy">${tr('Ekonomik','Economy')}</option><option value="deep">${tr('Derin inceleme','Deep review')}</option><option value="manual">${tr('Manuel','Manual')}</option><option value="text">${tr('Yalnızca metin','Text only')}</option></select>
             <button class="ghost compact" data-action="clear">${tr('Yeni sohbet','New chat')}</button></div></div>
@@ -712,7 +901,7 @@ function workspace(){
     }else{
       const desktop=role?.provider==='Desktop'
       const hint=desktop?`${tr('Claude Desktop’ta bu klasörü aç. Yerel erişim ','Open this folder in Claude Desktop. Local access is ')}${cfg.external&&q.external?tr('açık','on'):tr('kapalı','off')}.`:
-        deep&&role?tr('DeepSeek yalnızca doğrudan metin sorularını destekler.','Select DeepSeek directly for text-only questions.'):p?availability(p.provider):role?tr('Uygun profil bulunamadı. Kotayı yenile veya rolü bir hesaba sabitle.','No profile available. Refresh quotas or assign an account to the role.'):tr('Bu proje için bir profil seç veya ekle.','Select or add a profile for this project.')
+        deep&&role?tr('DeepSeek yalnızca doğrudan metin sorularını destekler.','Select DeepSeek directly for text-only questions.'):p&&!permissions(p).read?tr('Bu profil için proje okuma izni kapalı.','Project read access is off for this profile.'):p?availability(p.provider):role?tr('Uygun profil bulunamadı. Kotayı yenile veya rolü bir hesaba sabitle.','No profile available. Refresh quotas or assign an account to the role.'):tr('Bu proje için bir profil seç veya ekle.','Select or add a profile for this project.')
       content=`<div class="blank">${icon('term')}<p>${esc(hint)}</p>${desktop?`<button data-action="guide">${tr('Komutları göster','Show commands')}</button>`:p?`<button data-action="details" data-id="${p.id}">${tr('Profili aç','Open profile')}</button>`:role&&supportsQuota(role)?`<button data-action="check-role">${tr('Uygun hesapları kontrol et','Check eligible accounts')}</button>`:addProfile()}</div>`
     }
     $('page').insertAdjacentHTML('beforeend',`<section class="term panel">${header}${content}</section>`)
@@ -748,9 +937,14 @@ function paintChat(){
   $('task-scope').value=review
   $('focus-label').hidden=quick || p.provider==='Codex' || !!manager && scope!=='manual'
   for(const id of ['effort','budget','code-focus'])if($(id))$(id).disabled=!!chat?.busy
+  const write=document.querySelector('[data-action=write-task]')
+  if(write){
+    write.hidden=quick||!!focus.length||!!manager&&!!scope&&scope!=='auto'
+    write.disabled=!!chat?.busy||!canWrite(p,project())
+  }
   const mode=document.querySelector('[data-action=quick]')
   if(mode){
-    mode.hidden=!!manager
+    mode.hidden=!!manager||!permissions(p).read
     mode.title=tr('Dosyasız tek soru. Basit tamsayı işlemleri yerelde çözülür.','One question without files. Simple integer arithmetic runs locally.')
     mode.setAttribute('aria-pressed',String(quick))
     mode.classList.toggle('primary',quick)
@@ -759,7 +953,7 @@ function paintChat(){
   }
   const route=manager?`<span class="accent">${esc(manager.name)} → ${esc(p.name)}</span> · ${quick?tr('Yalnızca metin','Text only'):tr('Salt okunur proje incelemesi','Read-only project review')}\n${scope && scope!=='manual'?tr('Yönetici dosya ve simge adlarından seçim yapar. Çalışan yalnızca seçilen kodu görür.','The manager picks from file and symbol names. The worker receives only the selected code.'):tr('Her mesaj bağımsızdır. İki profil de token kullanır.','Each message is independent. Both profiles use tokens.')}`:''
   $('log').innerHTML=chat?.lines.map(([question,answer])=>`<p class="question">› ${esc(question)}</p><p>${esc(answer)}</p>`).join('')||route||
-    `<span class="accent">${esc(p.name)} · ${p.provider}</span>\n${quick?tr('Hızlı soru açık. Yalnızca yazdığın metin işlenir. Her soru bağımsızdır.','Quick question is on. Only the current message is sent. Each question is independent.'):tr('Kabuk komutları kapalı. Düzenleme için ayrı terminali aç.','Shell commands are disabled. Open a separate terminal for editing.')}`
+    `<span class="accent">${esc(p.name)} · ${p.provider}</span>\n${quick?tr('Hızlı soru açık. Yalnızca yazdığın metin işlenir. Her soru bağımsızdır.','Quick question is on. Only the current message is sent. Each question is independent.'):tr('Gönder salt okunur çalışır. Yazma için proje ve profil izinlerini açıp Dosyalara uygula seç.','Send is read-only. Enable writing for both project and profile, then select Apply to files.')}`
   $('log').scrollTop=$('log').scrollHeight
   const n=state.counts[p.id]
   $('stats').textContent=`${chat?.busy?tr('Çalışıyor…','Running…'):focus.length?tr('Yalnızca seçili kod','Selected code only'):tr('Salt okunur','Read only')}  ·${tr('  Bugün  ','  Today  ')}↓ ${tokens(n?.input)}${tr(' giriş   ',' input   ')}↑ ${tokens(n?.output)}${tr(' çıkış   ',' output   ')}·  ${tokens(n?.read)}${tr(' önbellek okuma',' cache read')}`
@@ -771,7 +965,7 @@ async function poll(){
   if(polling||demo)return
   polling=true
   try{
-    while(!demo&&(state.runs.some(active)||[...chats.values()].some(c=>c.busy))){
+    while(!demo&&(pendingTeams.size||state.runs.some(active)||[...chats.values()].some(c=>c.busy))){
       await new Promise(resolve=>setTimeout(resolve,1200))
       if(demo)break
       const runs=await api('status')
@@ -781,13 +975,31 @@ async function poll(){
     }
   }catch(e){notice(e)}finally{polling=false}
 }
-async function send(confirmed=false){
+async function send(confirmed=false,edit=false,files=[]){
   const {p,key,role,chosen,quick,manager,focus,scope}=context(), prompt=$('prompt').value.trim()
   if(!p||!prompt||chats.get(key)?.busy)return
   if(scope==='manual' && !focus.length)throw Error(tr('Manuel inceleme için kod seçin.','Select code for a manual review.'))
   if(!$('budget').reportValidity())return
   const budget=Number($('budget').value),effort=$('effort')?.value||''
   if(demo)throw Error(tr('Örnek hesaplara mesaj gönderilmez.','Cannot send messages to demo accounts.'))
+  if(edit){
+    if(role||quick||focus.length||!canWrite(p,project())||manager&&scope&&scope!=='auto')return
+    if(!confirmed){
+      const a=permissions(p)
+      const ops=[a.edit&&tr('Mevcut dosyaları düzenle','Edit existing files'),a.create&&tr('Yeni dosya oluştur','Create files')].filter(Boolean)
+      modal(tr('Dosyalara uygula','Apply to files'),`<p>${esc(project().name)} · ${esc(p.name)}</p><p>${ops.join(' · ')}</p>
+        <small>${tr('Tek görev. Sohbet geçmişi gönderilmez.','One task. Chat history is excluded.')}</small>
+        <label class="stack">${tr('Yazılabilecek dosyalar · satır başına bir yol. Boşsa proje kapsamı geçerli.','Writable files · one path per line. Leave empty for project scope.')}
+          <textarea id="write-files" rows="2" spellcheck="false" placeholder="src/main.ts"></textarea></label>
+        <button class="primary" id="approve-write">${tr('Dosyalara uygula','Apply to files')}</button>`)
+      $('approve-write').onclick=()=>{
+        const paths=$('write-files').value.split(/\r?\n/).map(v=>v.trim().replaceAll('\\','/')).filter(Boolean)
+        dialogs.close()
+        if(context().key===key&&$('prompt').value.trim()===prompt)send(true,true,paths).catch(notice)
+      }
+      return
+    }
+  }
   if(p.provider==='DeepSeek'&&!confirmed){
     modal(tr('DeepSeek · Ücretli API','DeepSeek · Paid API'),`<p>${esc(p.name)} · ${esc(chosen||'deepseek-flash')}</p><p>${tr('Yalnızca bu mesaj gönderilir. Dosya ve geçmiş eklenmez. Yanıt en fazla 1.024 token. API kullanımı ücretlidir.','Only this message is sent. No files or history. Replies are capped at 1,024 tokens. API charges apply.')}</p><button id="deep-send" class="primary">${tr('Ücretli isteği gönder','Send paid request')}</button>`)
     $('deep-send').onclick=()=>{
@@ -806,8 +1018,9 @@ async function send(confirmed=false){
   paintChat()
   poll()
   try{
-    const response=await api('run',{project:pid,profile:p.id,model:chosen,role:role?.name||'',prompt,session:chat.session,quick,manager:manager?.id||0,effort,budget,focus,scope})
+    const response=await api('run',{project:pid,profile:p.id,model:chosen,role:role?.name||'',prompt,edit,files,session:edit?'':chat.session,quick,manager:manager?.id||0,effort,budget,focus,scope:edit?'':scope})
     line[1]=(response.local?tr('Yerel · 0 token · ','Local · 0 tokens · '):'')+response.reply.text
+    if(response.changed)line[1]=tr('Yazılan dosyalar','Files written')+'\n'+response.changed.join('\n')
     if(response.manager)line[1]+=`\n\n${response.manager.name} · ${response.manager.tokens}  →  ${response.name} · ${response.tokens}  |${tr('  Toplam ','  Total ')}${response.total_tokens} token`
     else if(!response.local)line[1]+=`\n\n${response.tokens} token`
     if(response.reply.thinking)line[1]+=`${tr(' · Düşünme ',' · Reasoning ')}${response.reply.thinking}`
@@ -911,7 +1124,8 @@ async function act(action,id){
         c.external=$('external').checked
         c.projects.forEach(p=>{
           p.external=$('allow'+p.id).checked
-          p.allow_edits=p.external&&$('edit'+p.id).checked
+          p.allow_edits=$('edit'+p.id).checked
+          collectGrants(p)
         })
       })
       render()
@@ -934,7 +1148,8 @@ async function act(action,id){
       if(cfg.profiles.some(p=>p.project===pid))throw Error(tr('Önce bu projeye özel profillerin proje erişimini değiştir.','Change access for profiles restricted to this project first.'))
       await save(c=>c.projects=c.projects.filter(q=>q.id!==pid))
       return go('home')
-    case 'chat':case 'team':tab=action;return render()
+    case 'chat':case 'team':case 'batch':tab=action;return render()
+    case 'stop-team':return api('stop-team',{project:pid,id})
     case 'role-form':return roleForm(id)
     case 'save-role':{
       const provider=$('brand').value, desktop=provider==='Desktop'
@@ -958,6 +1173,7 @@ async function act(action,id){
     case 'quick':quickMode=!quickMode;return paintChat()
     case 'terminal':return modal(tr('Ayrı terminal','Separate terminal'),`<p>${esc(context().p.name)}${tr(' profiliyle ',' · ')}${esc(project().name)} ${tr('klasöründe sağlayıcının terminali açılır. Dosyalar değişebilir. Kabuk araçları kapalı başlar.','opens in the provider terminal. Files may change. Shell tools start disabled.')}</p><small>${tr('Bu pencere bağımsızdır. Görev sınırı ve sayaçlar burada uygulanmaz.','This window runs independently. Task limits and counters do not apply.')}</small><button class="primary" data-action="launch">${tr('Terminali aç','Open terminal')}</button>`)
     case 'launch':await api('terminal',{id:context().p.id,project:pid,model:context().chosen});return dialogs.close()
+    case 'write-task':return send(false,true)
     case 'send':return send()
     case 'clear':chats.delete(context().key);return paintChat()
     case 'stop':await api('stop',{id});state.runs=await api('status');return paintRuns()

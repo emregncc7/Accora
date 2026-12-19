@@ -14,6 +14,7 @@ fn closing_a_managed_job_ends_its_process() {
     cmd.args(["/d", "/q"]).creation_flags(crate::providers::HIDDEN)
         .stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
     let (owner, mut child) = crate::process::spawn(&mut cmd).unwrap();
+    assert!(crate::process::usage(&owner).unwrap()["cpu_ms"].is_number());
     assert!(child.try_wait().unwrap().is_none());
     drop(owner);
     for _ in 0..100 {
@@ -310,15 +311,163 @@ fn pinned_means_no_fallback_even_when_busy_or_exhausted() {
 }
 
 #[test]
-fn edit_requires_a_specific_codex_account_and_project_consent() {
-    let mut c = config();
-    let req = Request { profile: 1, edit: true, ..Default::default() };
-    let allowed = |c: &Config| jobs::choose(c, &c.projects[0], &req, &[]).is_ok();
-    assert!(!allowed(&c));
-    c.projects[0].allow_edits = true;
-    assert!(allowed(&c));
-    c.profiles[0].provider = "Claude".into();
-    assert!(!allowed(&c));
+fn edits_need_both_grants_and_explicit_assignment() {
+    for provider in ["Codex","Claude","Gemini"] {
+        let mut c=config();
+        c.profiles[0].provider=provider.into();
+        let mut req=Request{profile:1,edit:true,..Default::default()};
+        let allowed=|c:&Config,r:&Request| jobs::choose(c,&c.projects[0],r,&[]).is_ok();
+        assert!(!allowed(&c,&req));
+        c.projects[0].allow_edits=true;
+        assert!(!allowed(&c,&req));
+        c.profiles[0].access.edit=true;
+        assert!(allowed(&c,&req));
+        c.profiles[0].access.read=false;
+        assert!(!allowed(&c,&req));
+        c.profiles[0].access=Access{create:true,..Default::default()};
+        assert!(allowed(&c,&req));
+        req.session="bad".into();
+        assert!(!allowed(&c,&req));
+        req.session.clear();
+        req.quick=true;
+        assert!(!allowed(&c,&req));
+        req.quick=false;
+        req.role="Geliştirici".into();
+        assert!(!allowed(&c,&req));
+    }
+    let mut task=Request{manager:1,profile:2,edit:true,prompt:"update".into(),..Default::default()};
+    let manager=jobs::manager_request(&task).unwrap();
+    assert!(manager.quick && !manager.edit);
+    jobs::delegate(&mut task,"FOCUS src").unwrap();
+    assert!(task.edit && !task.prompt.contains("Read-only review"));
+}
+
+#[test]
+fn reader_requires_project_and_profile_grants(){
+    use crate::reader::Reader;
+    let mut cfg=config();
+    assert!(Reader::authorized(&cfg,1,4,"local").is_err());
+    assert!(Reader::authorized(&cfg,1,4,"terminal").is_err());
+    cfg.external=true;
+    cfg.projects[0].external=true;
+    assert!(Reader::authorized(&cfg,1,4,"local").is_ok());
+    cfg.profiles[0].access.read=false;
+    assert!(Reader::authorized(&cfg,1,4,"local").is_err());
+    assert!(Reader::authorized(&cfg,1,4,"desktop").is_err());
+    cfg.profiles[0].access.read=true;
+    cfg.profiles[0].project=8;
+    assert!(Reader::authorized(&cfg,1,4,"local").is_err());
+    assert!(crate::reader::configure(&mut std::process::Command::new("codex"),&cfg.profiles[0],&cfg.projects[0],"local").is_err());
+}
+
+#[test]
+fn delegated_context_is_stateless_and_keeps_tools(){
+    let mut req=Request::default();
+    assert!(req.compact(true) && !req.compact(false));
+    req.edit=true;
+    assert!(req.compact(false));
+    let args=["--full-context".into(),"--file".into(),"src/a.py".into(),"dev".into(),"task".into()];
+    assert_eq!(commands::task_options(&args,&mut req).unwrap(),&args[3..]);
+    assert!(!req.compact(true));
+    req.full_context=false;
+    req.session="abcd".into();
+    assert!(!req.compact(true));
+    req.session.clear();
+    req.quick=true;
+    assert!(!req.compact(true));
+    let mut cmd=std::process::Command::new("claude");
+    crate::providers::claude_task(&mut cmd,false,true,"test");
+    let args:Vec<_>=cmd.get_args().map(|arg|arg.to_str().unwrap()).collect();
+    for pair in [["--system-prompt","test"],["--tools","Read,Glob,Grep"],["--permission-mode","dontAsk"]] {
+        assert!(args.windows(2).any(|w|w==pair));
+    }
+    let mut reply=Reply::default();
+    reply.parse(&json!({"type":"item.completed","item":{"type":"mcp_tool_call"}}));
+    reply.parse(&json!({"type":"assistant","message":{"content":[{"type":"text"},{"type":"tool_use"}]}}));
+    reply.parse(&json!({"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":950,"output_tokens":33}}));
+    assert_eq!((reply.tool_calls,reply.tokens(),reply.input),(Some(2),1033,50));
+    let mut google=Reply::default();
+    google.parse(&json!({"event":"result","result":{"status":"SUCCESS","usage":{"total_tokens":127}}}));
+    assert_eq!(google.tokens(),127);
+    assert!(json!(google).get("tool_calls").is_none());
+    let mut reads=Reply::default();
+    reads.parse(&json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","id":"r1"}]}}));
+    reads.parse(&json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"r1","content":"ç"}]}}));
+    reads.parse(&json!({"type":"item.completed","item":{"type":"mcp_tool_call","tool":"read_file","status":"completed","result":{"content":[{"text":"abc"}]}}}));
+    assert_eq!((reads.read_calls,reads.read_result_bytes),(2,Some(5)));
+}
+
+#[test]
+fn checked_file_operations() {
+    use std::fs;
+    use crate::edits::apply_scoped;
+    let apply=|root:&Path,access:Access,text:&str|apply_scoped(root,access,text,&[],&[]);
+    let path=env::temp_dir().join(format!("accora-edits-{}",std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let root=path.canonicalize().unwrap();
+    let edit=Access{edit:true,..Default::default()};
+    let create=Access{create:true,..Default::default()};
+    let both=Access{create:true,..edit};
+    let file=root.join("sample.rs");
+    let original="let x = 7;\r\nlet y = 7;\r\n";
+    fs::write(&file,original).unwrap();
+    let mut cfg=config();
+    cfg.projects[0].path=path.display().to_string();
+    let reader=crate::reader::Reader::authorized(&cfg,1,4,"desktop").unwrap();
+    assert_eq!(reader.call("read_file",&json!({"path":"sample.rs","start":2,"lines":1})).unwrap(),"let y = 7;\r\n");
+    assert_eq!(reader.call("list_files",&json!({})).unwrap(),"sample.rs\n");
+    assert!(reader.call("find_text",&json!({"query":"y = 7"})).unwrap().contains("sample.rs:2:"));
+    assert!(reader.call("write_file",&json!({"path":"sample.rs"})).is_err());
+    let change=json!({"path":"sample.rs","old":"x = 7","new":"x = 9"});
+    let add=json!({"path":"test.ts","new":"let a = 1;"});
+    let args=["--file".into(),"src\\sample.rs".into(),"worker".into(),"task".into()];
+    let mut request=Request{edit:true,..Default::default()};
+    assert_eq!(commands::task_options(&args,&mut request).unwrap(),&args[2..]);
+    assert_eq!(request.files,["src/sample.rs"]);
+    assert!(commands::task_options(&args,&mut Request::default()).is_err());
+    assert!(apply_scoped(&root,both,&json!([change]).to_string(),&["other.rs".into()],&[]).is_err());
+    assert!(apply_scoped(&root,both,&json!([change]).to_string(),&[],&[root.clone()]).is_err());
+    for name in ["../bad.rs","C:/bad.ts","/bad.ts","sub\\..\\bad.py",".git/config.ts","file:stream.rs",
+        "target/test.js","creDentials.json","con.rs","aux.txt","foo/.env","AGENTS.md","file.exe"] {
+        assert!(apply(&root,both,&json!([{"path":name,"new":"x"}]).to_string()).is_err());
+        assert!(reader.call("read_file",&json!({"path":name})).is_err());
+    }
+    for ops in [json!([change,add]),json!([{"path":"sample.rs","old":"7","new":"8"}]),
+        json!([{"path":"sample.rs","old":"missing","new":"8"}]),json!([{"path":"sample.rs","delete":true}])] {
+        assert!(apply(&root,edit,&ops.to_string()).is_err());
+    }
+    assert!(apply(&root,create,&json!([change]).to_string()).is_err());
+    assert!(!root.join("test.ts").exists());
+    assert_eq!(fs::read_to_string(&file).unwrap(),original);
+    let link=root.join("link.rs");
+    fs::hard_link(&file,&link).unwrap();
+    assert!(reader.call("read_file",&json!({"path":"link.rs"})).is_err());
+    assert!(apply(&root,edit,&json!([change]).to_string()).is_err());
+    fs::remove_file(&link).unwrap();
+    let names=apply(&root,both,&json!([change,add]).to_string()).unwrap();
+    assert_eq!(names,["sample.rs","test.ts"]);
+    assert_eq!(fs::read_to_string(&file).unwrap(),"let x = 9;\r\nlet y = 7;\r\n");
+    assert_eq!(fs::read_to_string(root.join("test.ts")).unwrap(),"let a = 1;");
+    let bundle=reader.call("read_file",&json!({"path":"sample.rs","also":["test.ts","sample.rs"]})).unwrap();
+    let files:Value=serde_json::from_str(&bundle).unwrap();
+    assert_eq!(files["test.ts"],"let a = 1;");
+    assert_eq!(files.as_object().unwrap().len(),2);
+    assert!(reader.call("read_file",&json!({"path":"sample.rs","also":["../hidden.ts"]})).is_err());
+    assert!(reader.call("read_file",&json!({"path":"sample.rs","also":["a","b","c","d"]})).is_err());
+    fs::create_dir(root.join("src")).unwrap();
+    let nested=json!([{"path":"src/test.ts","new":"const y=1;"}]);
+    apply_scoped(&root,create,&nested.to_string(),&["src/test.ts".into()],&[]).unwrap();
+    assert!(reader.call("find_text",&json!({"query":"const y"})).unwrap().contains("src/test.ts:1"));
+    cfg.projects.push(Project{id:5,path:path.join("src").display().to_string(),..Default::default()});
+    let limited=crate::reader::Reader::authorized(&cfg,1,4,"desktop").unwrap();
+    assert!(limited.call("read_file",&json!({"path":"src/test.ts"})).is_err());
+    assert!(!limited.call("find_text",&json!({"query":"const y"})).unwrap().contains("src/test.ts"));
+    fs::remove_file(root.join("src/test.ts")).unwrap();
+    fs::remove_dir(root.join("src")).unwrap();
+    assert!(apply(&root,create,&json!([add]).to_string()).is_err());
+    fs::remove_file(&file).unwrap();
+    fs::remove_file(root.join("test.ts")).unwrap();
+    fs::remove_dir(&path).unwrap();
 }
 
 #[test]
@@ -561,10 +710,29 @@ fn desktop_smoke() {
                     if(el('#direct').value!=='1'||!el('#log').innerText.includes('sample-dev')) throw Error('selection')
                     if(el('h1').innerText!=='Sample Lab') throw Error('project')
                     const codex=el('#direct').value
+                    click('batch')
+                    if(!el('#batch-auto').checked||el('#batch-retry')?.checked)throw Error('auto team defaults')
+                    if(!el('#batch-lead')||el('#batch-edit')?.checked)throw Error('batch form')
+                    el('#batch-all').click()
+                    if(el('#batch-members input[value="'+el('#batch-lead').value+'"]')||document.querySelectorAll('#batch-members input:checked').length<2)throw Error('team choices')
+                    el('#batch-text').value='offline'
+                    el('#batch-start').click()
+                    if(!el('#batch-go')||!el('#modal').innerText.includes('otomatik seçime'))throw Error('batch confirmation')
+                    click('close')
+                    paintTeam({id:42,started:100,state:'finished',retries:0,total:{tokens:500},finished:1,workers:1,
+                      rows:[{profile:7,tokens:200,state:'finished'},{profile:1,tokens:300,answer:'<b id="unsafe">data</b>',state:'finished'}]})
+                    if(el('#unsafe')||el('#batch-report tfoot').innerText.indexOf('500')<0)throw Error('team report')
+                    click('chat')
                     const selectProfile=id=>{el('#direct').value=id;el('#direct').dispatchEvent(new Event('change'))}
                     selectProfile('7')
                     const key=context().key
+                    project().allow_edits=true
+                    profile(7).access={read:true,edit:true}
+                    profile(11).access={read:true,edit:true}
+                    render()
+                    if(!el('[data-action=write-task]')||el('[data-action=terminal]'))throw Error('write permission')
                     click('quick')
+                    if(!el('[data-action=write-task]').hidden)throw Error('quick writes')
                     if(key===context().key||!context().quick||!el('#log').innerText.includes('bağımsız'))throw Error('quick')
                     click('quick')
                     if(key!==context().key)throw Error('restore chat')
@@ -597,6 +765,11 @@ fn desktop_smoke() {
                     click('add')
                     el('[data-provider=Claude]').click()
                     if(!el('#preview-brand').innerText.includes('Claude')) throw Error('provider')
+                    if(el('#access-edit').checked||el('#access-create').checked||!el('#access-read').checked)throw Error('access defaults')
+                    el('#access-edit').click()
+                    el('#access-read').click()
+                    if(!el('#access-create').disabled||el('#access-edit').checked)throw Error('read gate')
+                    el('#access-read').click()
                     if(el('#fast').checked||el('#speed').hidden)throw Error('speed opt in')
                     el('#fast').click()
                     const login=el('#login')
@@ -626,6 +799,14 @@ fn desktop_smoke() {
                     if(login.disabled||help().textContent!=='?'||document.querySelectorAll('[id=tip-login]').length!==1||el('#tip-auto')) throw Error('stale help')
                     click('settings')
                     if(el('#external').checked) throw Error('external')
+                    const sampleProject=cfg.projects[0], grantKey='#grants-'+sampleProject.id
+                    el(grantKey).click()
+                    const grant=el(grantKey+'-list [data-grant="7"]')
+                    grant.value='both'
+                    el(grantKey+'-list [data-grant="1"]').value='off'
+                    collectGrants(sampleProject)
+                    const scoped=allowed(sampleProject.id)
+                    if(scoped.some(p=>p.id===1)||!scoped.find(p=>p.id===7)?.access.create||profile(7).access.create)throw Error('scoped profile access')
                     click('leave')
                     await wait(()=>el('#demo').hidden)
                     click('settings')
@@ -661,6 +842,7 @@ fn desktop_smoke() {
                     click('add')
                     if(document.body.classList.contains('still'))throw Error('motion')
                     blink(el('#portrait canvas'))
+                    el('#access-create').click()
                     el('#name').value='sample-dev & <test>'
                     el('#star').click()
                     el('#save-profile').click()
@@ -673,6 +855,7 @@ fn desktop_smoke() {
                     click('details')
                     click('edit')
                     if(!el('#star').checked||el('#name').value!=='sample-dev & <test>') throw Error('edit')
+                    if(!el('#access-create').checked||el('#access-edit').checked)throw Error('profile access persistence')
                     await save(c=>{
                         for(let i=0;i<4;i++)c.profiles.push({provider:'Claude',name:'team '+i})
                         c.profiles.push({provider:'DeepSeek',name:'offline'})

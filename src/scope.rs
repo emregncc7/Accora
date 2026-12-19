@@ -91,11 +91,11 @@ pub(crate) struct Menu {
     max:usize,
 }
 
-fn source(path:&Path)->bool {
+pub(crate) fn source(path:&Path)->bool {
     matches!(path.extension().and_then(|s|s.to_str()),Some("py"|"rs"|"go"|"js"|"ts"|"jsx"|"tsx"|"java"|"cs"|"cpp"|"c"|"h"|"php"|"rb"|"vue"|"swift"|"kt"|"sql"))
 }
 
-fn skip(name:&str)->bool {
+pub(crate) fn skip(name:&str)->bool {
     name.starts_with('.') || matches!(name,"node_modules"|"venv"|"__pycache__"|"vendor"|"target"|"build"|"dist"|"out"|"coverage"|"artifacts"|"data"|"generated"|"cache"|"secrets"|"credentials")
 }
 

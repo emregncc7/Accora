@@ -30,6 +30,8 @@ Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 | Gemini | `agy.exe` | Eine gemeinsame lokale Google-Sitzung, Kontingente und Codeprüfung |
 | DeepSeek | Windows `curl.exe` | Kostenpflichtige API, Guthaben und direkte Textfragen |
 
+Unter **Profilrechte** kannst du Lesen, Bearbeiten, Erstellen und das separate Terminal einzeln freigeben. Aktiviere **Dateien schreiben** auch für das Projekt. Claude, Gemini und Codex schreiben nur bei **Auf Dateien anwenden**, `edit` oder `manage --edit`. Mit `--file` lässt sich das Schreiben auf einzelne Pfade beschränken.
+
 Accora installiert keine Werkzeuge. Die automatische Auswahl erfordert aktuelle Werte für fünf Stunden und eine Woche. Bei einer festen Zuweisung wechselt Accora das Konto nicht. Der Fast-Modus kann den Verbrauch erhöhen.
 
 Grün zeigt eine Messung der letzten 15 Minuten, Gelb eine alte Messung, Rot ein volles Kontingent oder einen Fehler und Grau fehlende Daten. Vor einer Aufgabe prüft Accora veraltete Werte der beteiligten Konten.

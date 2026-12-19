@@ -39,8 +39,8 @@ Accora does not install tools. Put the executables you choose to use on PATH and
 | Provider | Tool | Support |
 | --- | --- | --- |
 | Codex | `codex.exe` | Profiles, quota checks, review and opt-in editing |
-| Claude | Claude Code CLI, `claude.exe` | Profiles, quota checks, review and optional manager |
-| Gemini | Antigravity CLI, `agy.exe` | One shared local Google session, quota checks and review |
+| Claude | Claude Code CLI, `claude.exe` | Profiles, quota checks, review, opt-in editing and optional manager |
+| Gemini | Antigravity CLI, `agy.exe` | One shared local Google session, quota checks, review and opt-in editing |
 | DeepSeek | Windows `curl.exe` | Optional paid API, session-only key, balance and direct text questions |
 | Git | `git.exe` | Optional for cloning |
 
@@ -57,6 +57,49 @@ For DeepSeek, save a profile and enter a [DeepSeek API key](https://platform.dee
 > Check how the date parser handles leap days. Report missing tests without changing files.
 
 Choose a worker in the project terminal. To delegate code selection, add a different Claude profile as the lightweight manager. In automatic scope the manager receives candidate paths and symbol names, then the worker receives selected snippets. Both calls consume tokens. For a known function, manual scope skips discovery.
+
+### File permissions
+
+Under **Profiles → Edit → Profile permissions**, choose read, edit, create and separate terminal access. Only read is enabled by default. Recheck profile grants after upgrading. In **Settings**, enable **Write files** for the project. CLI access also requires local commands and the project-specific switch. Check `profiles` for `access` and `can_write`.
+
+**Send** and `run` stay read-only. Select a specific Claude, Gemini or Codex profile and choose **Apply to files** for a single task. List allowed paths to limit writes, or leave blank for project scope. This list does not restrict reads. From the CLI use `accora.exe edit --file src/app.ts sample-dev "Fix the heading"` or `accora.exe manage --edit --file src/app.ts sample-lead sample-dev "Fix the heading"`. Repeat `--file` for multiple targets. Only the worker proposes edits. The result lists written paths under `changed`.
+
+Accora applies validated changes from read-only provider tools. Up to 24 operations per task, supported UTF-8 source and text files up to 2 MiB each, existing folders only. Existing snippets must match exactly once. Creation cannot overwrite files. No file deletion, hidden paths or links. Inspect changes before running code.
+
+Codex project tasks use a read-only [stdio MCP](https://developers.openai.com/codex/mcp/) reader bundled in Accora. `read_file`, `list_files` and `find_text` work under the selected project. The reader checks profile access on each call, skips nested Accora projects and limits output. It opens no network port and needs no separate installation. Search results can be partial in large directories. Narrow the path when needed. Each tool call may add model input and cached tokens.
+
+Stateless CLI tasks and single-turn edits use shorter base instructions for Codex and Claude. This changes model guidance and can affect quality. Profile permissions and project tools stay the same. Codex can request up to four known paths together with `read_file`. For short direct edits to one existing file up to 4 KiB, Gemini defaults to low effort when no model or effort is specified. Use `accora.exe edit --full-context --file src/app.ts sample-dev "Fix the heading"` to keep the provider defaults. Standard project chats and separate terminals keep their usual settings.
+
+## Register a local project
+
+Enable **Settings → External manager → Allow local commands** and run from the new project root. Drive roots and projects overlapping existing registrations are rejected.
+
+```powershell
+accora.exe project check --edit --create --profile sample-dev
+accora.exe project add --edit --create --profile sample-dev
+accora.exe profiles
+```
+
+`check` previews the request. `add` requires a Windows confirmation or an exact single-use approval for the folder, profiles and permissions. `--approved-only` fails without a matching approval and never prompts. Local preapproval uses `project-once.json` in the Accora data directory with a validity window of up to 24 hours. After registration, permissions persist until changed. Local access is shared by processes under the same Windows account.
+
+Read-only by default. Repeat `--profile` to select individual accounts or omit it for all readable, unrestricted Claude, Codex and Gemini profiles. `--edit` respects the profile edit switch. `--create` enables creation only for this project. Manage the allowlist in **Settings → External manager → Profile permissions**. Separate terminals stay off for scoped projects. Repeated registration never expands permissions. Accora controls its own operations only.
+
+## Team tasks and usage
+
+Open **Team task**, pick a manager and up to 24 other project-enabled Claude, Codex or Gemini profiles. Automatic profiles start checked. **Select all** explicitly includes eligible manual profiles too. Check the recipients and Fast settings. Each provider receives the request and relevant prerequisite excerpts.
+
+The manager makes one plan with one assignment per worker. Accora validates dependencies and exclusive file ownership, runs ready tasks in groups up to the parallel limit and skips dependents on failure. No automatic retries, account switches or package installation. Stopping the team preserves completed writes. A finished task still needs review.
+
+```powershell
+accora.exe team --all sample-lead "Review error handling and test gaps"
+accora.exe team --edit --worker sample-dev --worker sample-review sample-lead "Fix and review the heading"
+accora.exe report
+accora.exe stop-team 42
+```
+
+Read-only by default. With `--edit`, the manager chooses write targets within project and profile grants. New files need creation permission and existing parent folders. `--all` explicitly includes every supported project reader except the manager. `--budget N` splits the remaining budget across each ready group. One step can overshoot. Missing usage stops subsequent budgeted groups. `--full-context` preserves standard provider guidance.
+
+Totals include the manager. Codex cached input is separated. Gemini cache and reasoning can overlap totals. A dash means unavailable. File metrics count observed read-tool text and whole saved files in bytes. Windows job counters cover CPU time, peak committed memory and process I/O including pipes. These figures cannot determine physical disk traffic or billing. With history enabled only the latest team metrics, IDs and states per project persist locally. Prompts, file paths and answers stay out of the saved report.
 
 ## Privacy and local control
 

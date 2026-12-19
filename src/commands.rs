@@ -3,6 +3,8 @@ use serde_json::{json,Value};
 use std::{env,fs,path::Path,process::Command,os::windows::process::CommandExt,io::Read};
 
 pub const HELP:&str="Accora · yerel proje komutları
+  accora project check|add [--edit] [--create] [--profile <ad>]... [--approved-only]
+    Çalışma klasörünü kontrol et veya onayla ekle. Varsayılan salt okunur.
   accora profiles             Bu projede izinli profiller
   accora usage                Saklanan kotalar ve bugünkü tokenlar
   accora refresh <profil>     Seçilen profilin kotasını yenile
@@ -13,9 +15,19 @@ pub const HELP:&str="Accora · yerel proje komutları
   Profil adından önce eklenebilen seçenekler
     --scope auto|economy|deep|manual  manage --project için varsayılan otomatik\n    --effort low|medium|high  Gemini düşünme seviyesi
     --budget <token>          Ön kontrol ve bildirilen adımlarda durdurma
+    --full-context            Tek görevde sağlayıcının standart talimatlarını kullan
+    --file src/a.ts           Yazmayı bu göreli dosyayla sınırla (tekrarlanabilir)
     --focus src/a.py:run,2-8 Seçili kodla araçsız inceleme (run veya manage --project)
   accora --text quick <profil> <mesaj> Yalnızca yanıtı döndür (run, role, ask, manage için de geçerli)
-  accora edit <profil> <mesaj> İzinli projede Codex ile düzenleme
+  accora edit <profil> <mesaj> İzinli proje ve profille düzenleme (Claude, Gemini, Codex)
+  accora manage --edit <Claude> <profil> <mesaj> Yönetici yönlendirir, yalnız çalışan yazar
+  accora team [--edit] [--budget N] [--full-context] --all <yönetici> <mesaj>
+    --auto                    Yönetici uygun adaylardan en küçük ekibi seçer
+    --file <yol>              İzinli yazma hedefi, her dosya için tekrarla
+    --retry-failed            Yalnız uygulanamayan düzenlemeyi bir kez yeniden dene
+    --all yerine her çalışan için --worker <profil> kullanılabilir
+  accora report               Son ekip tüketimi
+  accora stop-team <id>       Ekip ve bekleyen görevleri durdur
   accora role <rol> <mesaj>   Rolün sabit veya önerilen profili
   accora status               Bu projedeki son işler
   accora stop <id>            Bu projedeki görevi durdur
@@ -25,7 +37,10 @@ Komutları izin verilen proje klasöründen çalıştırın. Ağ çağrısı yal
 pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&'a [String]>{
     while let [flag,value,rest @ ..]=tail {
         match flag.as_str(){
+            "--full-context"=>{req.full_context=true;tail=&tail[1..];continue},
             "--scope"=>req.scope=value.clone(),
+            "--file" if req.edit=>req.files.push(value.replace('\\',"/")),
+            "--file"=>return Err("Dosya sınırı için edit veya manage --edit kullanın.".into()),
             "--focus"=>req.focus.push(value.clone()),
             "--effort"=>req.effort=value.clone(),
             "--budget"=>req.budget=value.parse::<u64>().ok().filter(|n|*n>0).ok_or("Bütçe pozitif bir tam sayı olmalı.")?,
@@ -38,25 +53,63 @@ pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&
 
 pub fn cli(args:&[String])->Result<Value>{
     let mut db=open()?;
+    if args[0]=="project" {return crate::registration::cli(&mut db,&args[1..])}
     let cfg=Config::read(&db)?;
     let project=cfg.from_dir(&env::current_dir().map_err(err)?)?;
-    let accessible=||cfg.profiles.iter().filter(|p|p.permits(project.id));
+    let accessible=||cfg.profiles.iter().filter(|p|p.in_project(project));
     match args[0].as_str(){
         "profiles"|"usage"=>{
             let mut list=vec![];
             for p in accessible(){
-                let mut row=json!({"name":p.name,"provider":p.provider,"automatic":p.automatic,"fast":p.fast});
+                let mut row=json!({"name":p.name,"provider":p.provider,"automatic":p.automatic,"fast":p.fast,
+                    "access":p.rights(project),"can_write":p.can_write(project)});
                 if args[0]=="usage"{row["quota"]=json!(p.quota);row["today"]=jobs::usage(&db,p.id)?;}
                 list.push(row)
             }
             Ok(json!({"project":project.name,"allow_edits":project.allow_edits,"profiles":list,"roles":project.roles.iter().map(|r|&r.name).collect::<Vec<_>>()}))
+        }
+        "report" if args.len()==1=>crate::team::report(&db,project.id),
+        "stop-team" if args.len()==2=>crate::team::stop(&db,project.id,args[1].parse().map_err(err)?),
+        "team"=>{
+            let mut t=crate::team::Team{project:project.id,..Default::default()};
+            let mut all=false;
+            let mut tail=&args[1..];
+            let find=|name:&str|accessible().find(|p|same(&p.name,name)).map(|p|p.id).ok_or("Bu projede böyle bir profil yok.");
+            while let [flag,rest @ ..]=tail {
+                tail=match flag.as_str(){
+                    "--edit"=>{t.edit=true;rest}
+                    "--all"=>{all=true;rest}
+                    "--auto"=>{t.auto=true;rest}
+                    "--retry-failed"=>{t.retry_failed=true;rest}
+                    "--file" if !rest.is_empty()=>{t.files.push(rest[0].replace('\\',"/"));&rest[1..]}
+                    "--full-context"=>{t.full_context=true;rest}
+                    "--worker" if !rest.is_empty()=>{t.workers.push(find(&rest[0])?);&rest[1..]}
+                    "--budget" if !rest.is_empty()=>{
+                        t.budget=rest[0].parse::<u64>().ok().filter(|v|*v>0).ok_or("Geçersiz bütçe.")?;
+                        &rest[1..]
+                    }
+                    _=>break,
+                }
+            }
+            if t.auto && all {return Err(HELP.into())}
+            if t.auto && t.workers.is_empty(){all=true}
+            if tail.len()<2 || all!=t.workers.is_empty() {return Err(HELP.into())}
+            t.manager=find(&tail[0])?;
+            if all {t.workers=accessible().filter(|p|p.id!=t.manager && p.access.read && matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex")).map(|p|p.id).collect();}
+            t.prompt=tail[1..].join(" ");
+            if t.prompt=="-" {
+                t.prompt.clear();
+                std::io::stdin().take(49153).read_to_string(&mut t.prompt).map_err(err)?;
+            }
+            crate::team::run(&mut db,t,true)
         }
         "run"|"quick"|"ask"|"role"|"edit"|"manage" if args.len()>=3=>{
             let find=|name:&str|accessible().find(|p|same(&p.name,name)).map(|p|p.id).ok_or("Bu projede böyle bir profil yok.");
             let mut req=Request{project:project.id,edit:args[0]=="edit",quick:matches!(args[0].as_str(),"quick"|"ask"),..Default::default()};
             let mut tail=&args[1..];
             if args[0]=="manage"{
-                req.quick=tail[0]!="--project";
+                req.edit=tail[0]=="--edit";
+                req.quick=!req.edit && tail[0]!="--project";
                 if !req.quick {tail=&tail[1..]}
             }
             tail=task_options(tail,&mut req)?;
@@ -189,6 +242,9 @@ pub fn dispatch(action:&str,data:Value)->Result<Value>{
             jobs::prepare_quotas(&mut db,&Request{project:id,role,..Default::default()},false,providers::refresh)?;
             snapshot(&db)
         }
+        "team"=>crate::team::run(&mut db,serde_json::from_value(data).map_err(err)?,false),
+        "report"=>crate::team::report(&db,id),
+        "stop-team"=>crate::team::stop(&db,data["project"].as_u64().ok_or("Proje seçin.")?,data["id"].as_i64().ok_or("Ekip seçin.")?),
         "run"=>jobs::run(&mut db,serde_json::from_value(data).map_err(err)?,false),
         "stop"=>jobs::cancel(&db,0,id),
         "status"=>jobs::status(&db,0),

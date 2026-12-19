@@ -30,6 +30,8 @@ Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 | Gemini | `agy.exe` | Une session Google locale partagée, quotas et analyse |
 | DeepSeek | Windows `curl.exe` | API payante, solde et questions directes en texte |
 
+Dans **Autorisations du profil**, choisissez la lecture, la modification, la création et le terminal séparément. Activez aussi **Écrire des fichiers** pour le projet. Claude, Gemini et Codex écrivent uniquement via **Appliquer aux fichiers**, `edit` ou `manage --edit`. Utilisez `--file` pour limiter les chemins modifiables.
+
 Accora n’installe aucun outil. La sélection automatique exige des mesures récentes des quotas sur cinq heures et sur une semaine. Un compte épinglé reste affecté à son rôle même si son quota est épuisé. Le mode Fast peut augmenter la consommation.
 
 Le vert indique une mesure des 15 dernières minutes, le jaune une mesure ancienne, le rouge un quota épuisé ou une erreur et le gris des données manquantes. Avant la tâche, Accora vérifie les mesures périmées des comptes concernés.

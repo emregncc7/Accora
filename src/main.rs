@@ -3,10 +3,14 @@
 mod commands;
 mod data;
 mod deepseek;
+mod edits;
 mod jobs;
 mod process;
+mod registration;
 mod providers;
+mod reader;
 mod scope;
+mod team;
 
 #[cfg(test)]
 mod tests;
@@ -21,6 +25,10 @@ async fn request(action:String,data:Value) -> data::Result<Value> {
 
 fn main() {
     let args:Vec<_>=std::env::args().skip(1).collect();
+    if args.first().is_some_and(|s|s=="--project-reader") {
+        if reader::serve(&args[1..]).is_err(){std::process::exit(1)}
+        return
+    }
     if !args.is_empty() {
         #[link(name="kernel32")]
         extern "system" { fn AttachConsole(id:u32)->i32; }

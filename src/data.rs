@@ -31,6 +31,9 @@ pub(crate) fn database(path: &Path) -> Result<Connection> {
         CREATE TABLE IF NOT EXISTS usage (
             profile INTEGER, day TEXT, input INTEGER, output INTEGER,
             cache_read INTEGER, cache_write INTEGER, PRIMARY KEY(profile, day));
+        CREATE TABLE IF NOT EXISTS team_reports (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, project INTEGER UNIQUE, state TEXT,
+            heartbeat INTEGER, report TEXT);
     ").map_err(err)?;
     Ok(db)
 }
@@ -52,6 +55,21 @@ pub struct Quota {
     pub error: Option<String>,
 }
 
+#[derive(Clone, Copy, Serialize, Deserialize, Debug, PartialEq)]
+#[serde(default)]
+pub struct Access {
+    pub read: bool,
+    pub edit: bool,
+    pub create: bool,
+    pub terminal: bool,
+}
+
+impl Default for Access {
+    fn default() -> Self {
+        Self { read:true, edit:false, create:false, terminal:false }
+    }
+}
+
 #[derive(Clone, Default, Serialize, Deserialize, Debug)]
 #[serde(default)]
 pub struct Profile {
@@ -62,6 +80,7 @@ pub struct Profile {
     pub favorite: bool,
     pub automatic: bool,
     pub fast: bool,
+    pub access: Access,
     pub quota: Quota,
 }
 
@@ -84,6 +103,16 @@ pub struct Project {
     pub allow_edits: bool,
     pub roles: Vec<Role>,
     pub repositories: Vec<String>,
+    // An explicit allowlist. Older projects continue to use profile defaults.
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub grants: Option<std::collections::BTreeMap<u64,Grant>>,
+}
+
+#[derive(Clone,Copy,Default,Serialize,Deserialize,Debug,PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Grant {
+    pub edit:bool,
+    pub create:bool,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug)]
@@ -164,6 +193,10 @@ impl Config {
             return Err("Geçersiz kaynak ayarı.".into());
         }
         for (i,p) in self.profiles.iter().enumerate() {
+            let a=p.access;
+            if (!a.read || p.provider=="DeepSeek") && (a.edit || a.create || a.terminal) {
+                return Err("Dosya erişim izinlerini kontrol edin.".into())
+            }
             if !label(&p.name) || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"DeepSeek") {
                 return Err("Profil adı veya sağlayıcı geçersiz.".into());
             }
@@ -188,7 +221,7 @@ impl Config {
                 }
                 if r.profile!=0 {
                     let a=self.profile(r.profile)?;
-                    if a.provider!=r.provider || !a.permits(p.id) {
+                    if a.provider!=r.provider || !a.in_project(p) {
                         return Err("Rol için aynı sağlayıcıdan izinli bir profil seçin.".into());
                     }
                 }
@@ -225,11 +258,16 @@ impl Config {
                 profile.quota=original.quota.clone();
             }
         }
+        for project in &mut self.projects {
+            if let Some(grants)=&mut project.grants {
+                grants.retain(|id,_|self.profiles.iter().any(|p|p.id==*id && p.permits(project.id) && p.access.read && p.provider!="DeepSeek"));
+            }
+        }
         self.validate()?;
         let active=active_runs(&tx)?;
         for (project,profile) in active {
             self.project(project)?;
-            if !self.profile(profile)?.permits(project) {
+            if !self.profile(profile)?.in_project(self.project(project)?) {
                 return Err("Önce çalışan görevi durdurun.".into());
             }
         }
@@ -240,6 +278,11 @@ impl Config {
             }
         }
         trim(&tx,self.history)?;
+        for p in &old.projects {
+            if self.project(p.id).is_err() {
+                tx.execute("DELETE FROM team_reports WHERE project=?1",[p.id]).map_err(err)?;
+            }
+        }
         self.write(&tx)?;
         tx.commit().map_err(err)?;
         Ok(self)
@@ -247,6 +290,7 @@ impl Config {
 }
 
 pub fn trim(db:&Connection, limit:usize)->Result<()> {
+    if limit==0 {db.execute("DELETE FROM team_reports WHERE state NOT IN ('running','stopping')",[]).map_err(err)?;}
     db.execute("DELETE FROM runs WHERE id IN (SELECT id FROM runs WHERE state NOT IN ('running','stopping') ORDER BY id DESC LIMIT -1 OFFSET ?1)",[limit]).map_err(err)?;
     db.execute("DELETE FROM usage WHERE day < date('now','localtime','-6 days')",[]).map_err(err)?;
     Ok(())
@@ -260,6 +304,23 @@ pub fn active_runs(db:&Connection)->Result<Vec<(u64,u64)>> {
 }
 
 impl Profile {
+    pub fn in_project(&self,q:&Project)->bool {
+        self.permits(q.id) && q.grants.as_ref().is_none_or(|g|self.access.read && self.provider!="DeepSeek" && g.contains_key(&self.id))
+    }
+
+    pub fn rights(&self,q:&Project)->Access {
+        if !self.in_project(q) {return Access{read:false,..Access::default()}}
+        match &q.grants {
+            None=>self.access,
+            Some(g)=>Access{read:true,edit:g[&self.id].edit && self.access.edit,create:g[&self.id].create,terminal:false},
+        }
+    }
+
+    pub fn can_write(&self,project:&Project)->bool {
+        let a=self.rights(project);
+        project.allow_edits && a.read && (a.edit || a.create)
+            && matches!(self.provider.as_str(),"Claude"|"Gemini"|"Codex")
+    }
     pub fn permits(&self, project:u64)->bool { self.project==0 || self.project==project }
 
     pub fn home(&self)->Result<PathBuf> {
@@ -269,7 +330,8 @@ impl Profile {
 
 // Ignore missing or expired windows. A passed reset time does not prove renewed capacity.
 pub fn recommend<'a>(cfg:&'a Config, project:u64, provider:&str, busy:&[(u64,u64)], t:u64) -> Option<&'a Profile> {
-    cfg.profiles.iter().filter(|p|p.automatic && p.permits(project) && p.provider==provider && !busy.iter().any(|x|x.1==p.id))
+    let scope=cfg.projects.iter().find(|q|q.id==project);
+    cfg.profiles.iter().filter(|p|p.automatic && p.access.read && p.permits(project) && scope.is_none_or(|q|p.in_project(q)) && p.provider==provider && !busy.iter().any(|x|x.1==p.id))
         .filter_map(|p| {
             let q=&p.quota;
             let (s,w)=(q.short.as_ref()?,q.weekly.as_ref()?);

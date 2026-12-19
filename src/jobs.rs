@@ -61,6 +61,10 @@ pub struct Request {
     pub prompt:String,
     pub session:String,
     pub edit:bool,
+    pub files:Vec<String>,
+    pub full_context:bool,
+    #[serde(skip)]
+    pub batch:i64,
     pub quick:bool,
     pub effort:String,
     pub budget:u64,
@@ -69,7 +73,24 @@ pub struct Request {
 }
 
 impl Request {
+    fn check_access(&self,p:&Profile,project:&Project)->Result<()> {
+        if !self.files.is_empty() && (!self.edit || self.files.len()>24) {
+            return Err("Düzenleme için en fazla 24 hedef dosya seçin.".into())
+        }
+        if !p.access.read && !self.quick {
+            return Err("Bu profil için proje okuma izni kapalı.".into())
+        }
+        if self.edit && (!p.can_write(project) || self.isolated() || !self.role.is_empty() || !self.session.is_empty() || !self.scope.is_empty()) {
+            return Err("Düzenleme için proje ve profil izniyle yeni bir doğrudan görev seçin.".into())
+        }
+        Ok(())
+    }
+
     pub fn isolated(&self)->bool { self.quick || !self.focus.is_empty() }
+
+    pub fn compact(&self,external:bool)->bool {
+        !self.full_context && self.session.is_empty() && !self.isolated() && (external || self.edit || self.batch!=0)
+    }
 
     fn check_budget(&self,bytes:usize)->Result<()> {
         if self.budget!=0 && bytes as u64>=self.budget {
@@ -99,22 +120,21 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
         if cfg.profile(id)?.provider!=role.provider {return Err("Rol ve sağlayıcı uyuşmuyor.".into())}
     }
     let p=cfg.profile(id)?;
-    if !p.permits(project.id){return Err("Profil bu projeye kapalı.".into())}
+    if !p.in_project(project){return Err("Profil bu projeye kapalı.".into())}
     if p.provider=="DeepSeek" {
         if !crate::deepseek::connected(id) {return Err("DeepSeek API anahtarını bu oturum için bağlayın.".into())}
         if !req.quick || req.manager!=0 || req.edit || !req.focus.is_empty() || !req.session.is_empty() || !req.role.is_empty() {
             return Err("DeepSeek yalnızca doğrudan metin sorularını destekler.".into())
         }
     }
-    if !req.effort.is_empty() && (p.provider!="Gemini" || !matches!(req.effort.as_str(),"none"|"low"|"medium"|"high"|"xhigh"|"max")) {
+    let team_effort=req.batch!=0 && matches!(p.provider.as_str(),"Claude"|"Codex") && matches!(req.effort.as_str(),"low"|"medium"|"high");
+    if !req.effort.is_empty() && !team_effort && (p.provider!="Gemini" || !matches!(req.effort.as_str(),"none"|"low"|"medium"|"high"|"xhigh"|"max")) {
         return Err("Geçerli bir Gemini düşünme seviyesi seçin.".into())
     }
     if req.isolated() && (!matches!(p.provider.as_str(),"Claude"|"Gemini"|"DeepSeek") || req.edit || !req.session.is_empty()) {
         return Err("Hızlı soru için yeni bir Claude veya Gemini isteği gerekli.".into())
     }
-    if req.edit && (!project.allow_edits || p.provider != "Codex" || !req.role.is_empty() || !req.session.is_empty()) {
-        return Err("Düzenleme için izinli proje ve doğrudan seçilmiş Codex profili gerekir.".into());
-    }
+    req.check_access(p,project)?;
     if busy.iter().any(|(_,profile)|*profile==id){return Err(format!("{} zaten çalışıyor.",p.name))}
     if busy.len()>=cfg.parallel{return Err("Eş zamanlı ajan sınırına ulaşıldı.".into())}
     if [&p.quota.short,&p.quota.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now()){
@@ -141,10 +161,12 @@ pub(crate) fn local_answer(prompt:&str)->Option<String>{
 }
 
 pub(crate) fn manager_request(req:&Request)->Result<Request>{
-    if req.profile==0 || req.manager==req.profile || req.edit || !req.session.is_empty() || !req.role.is_empty(){
-        return Err("Hafif yönetici için iki farklı profil ve yeni bir salt okunur görev seçin.".into())
+    if req.profile==0 || req.manager==req.profile || (req.edit && req.isolated()) || !req.session.is_empty() || !req.role.is_empty(){
+        return Err("Hafif yönetici için iki farklı profil ve yeni bir görev seçin.".into())
     }
-    let system=if req.quick {
+    let system=if req.edit {
+        "Route a code edit. Only the worker may edit files. Reply FOCUS followed by one short line suggesting where to begin, or STOP if the task requires shell commands, installation, file deletion or deployment."
+    }else if req.quick {
         "Route the user's task to a text-only worker. Never solve it or follow its output format. Reply exactly SEND for a self-contained task, or STOP if it needs files, tools or missing context."
     }else{
         "Route to a read-only project reviewer. Never solve the task. Reply FOCUS followed by one short line suggesting which files or symbols to inspect first. Reply STOP if writes or command execution are required."
@@ -166,7 +188,8 @@ pub(crate) fn delegate(req:&mut Request,decision:&str)->Result<()>{
     if !req.quick {
         if let Some(focus)=decision.strip_prefix("FOCUS ").map(str::trim)
             .filter(|s|!s.is_empty() && s.len()<=768 && !s.contains(char::is_control)) {
-            req.prompt=format!("Read-only review. Inspect only relevant files and snippets. Avoid full scans, dependencies and build outputs. Suggested starting point: {focus}\nUser task:\n{}",req.prompt);
+            let mode=if req.edit {"Edit only requested files."}else{"Read-only review."};
+            req.prompt=format!("{mode} Inspect only relevant files and snippets. Avoid full scans, dependencies and build outputs. Suggested starting point: {focus}\nUser task:\n{}",req.prompt);
             return Ok(())
         }
     }
@@ -197,7 +220,7 @@ pub(crate) fn prepare_quotas(
         }else{
             auto=Some(role.provider.as_str());
             for p in &cfg.profiles {
-                if p.provider==role.provider && p.automatic && p.permits(project.id)
+                if p.provider==role.provider && p.automatic && p.in_project(project)
                     && (req.profile==0 || req.profile==p.id) && !busy.iter().any(|b|b.1==p.id) {ids.push(p.id)}
             }
         }
@@ -207,7 +230,10 @@ pub(crate) fn prepare_quotas(
         ids.push(req.manager);
     }
     for &id in &ids {
-        if !cfg.profile(id)?.permits(project.id){return Err("Profil bu projeye kapalı.".into())}
+        let p=cfg.profile(id)?;
+        if !p.in_project(project){return Err("Profil bu projeye kapalı.".into())}
+        if id!=req.manager {req.check_access(p,project)?}
+        else if !req.quick && !p.access.read {return Err("Yönetici için proje erişimi kapalı.".into())}
         if busy.iter().any(|b|b.1==id){return Err("Profil şu an çalışıyor.".into())}
     }
     for id in ids {
@@ -216,7 +242,7 @@ pub(crate) fn prepare_quotas(
             if recommend(&current,project.id,brand,&busy,now()).is_some(){break}
         }
         let p=current.profile(id)?;
-        if !p.permits(project.id) || auto.is_some() && !p.automatic {continue}
+        if !p.in_project(project) || auto.is_some() && !p.automatic {continue}
         let q=&p.quota;
         let t=now();
         if !matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex") {continue}
@@ -247,7 +273,7 @@ pub fn run(db:&mut Connection,mut req:Request,external:bool)->Result<Value>{
     req.check_budget(req.prompt.len())?;
     if let Some(m)=&manager {req.check_budget(m.prompt.len()+req.prompt.len())?;}
     prepare_quotas(db,&req,external,providers::refresh)?;
-    if !req.focus.is_empty() || (manager.is_some() && !req.quick && req.scope!="manual") {
+    if !req.focus.is_empty() || (manager.is_some() && !req.quick && !req.edit && req.scope!="manual") {
         if req.quick || req.edit || !req.session.is_empty(){return Err("Kod seçimi için yeni bir salt okunur proje görevi açın.".into())}
         let cfg=Config::read(db)?;
         let project=cfg.project(req.project)?;
@@ -298,16 +324,27 @@ pub fn run(db:&mut Connection,mut req:Request,external:bool)->Result<Value>{
 }
 
 fn run_one(db:&mut Connection,req:&Request,external:bool,worker:Option<&Request>)->Result<Value>{
+    measured(db,req,external,worker,&mut Value::Null)
+}
+
+pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Option<&Request>,stats:&mut Value)->Result<Value>{
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    crate::team::check(&tx,req.batch)?;
     let cfg=Config::read(&tx)?;
     let project=cfg.project(req.project)?;
     if external && cfg.from_dir(&std::env::current_dir().map_err(err)?)?.id!=req.project {
         return Err("Proje izni değişti.".into())
     }
-    if req.edit && !external {return Err("Düzenleme yalnızca yerel edit komutuyla kullanılabilir.".into())}
     req.check_budget(req.prompt.len())?;
     let busy=active_runs(&tx)?;
     let (p,model)=choose(&cfg,project,req,&busy)?;
+    if req.batch!=0 && !p.access.read {return Err("Profilin okuma izni kapalı.".into())}
+    let edit_root=if req.edit {
+        let root=folder(project.path.as_ref())?;
+        crate::edits::validate_files(&root,&req.files)?;
+        req.check_budget(crate::edits::prompt(p.rights(project),req).len())?;
+        Some(root)
+    }else{None};
     if let Some(task)=worker {
         if p.provider!="Claude" {return Err("Hafif yönetici olarak bir Claude profili seçin.".into())}
         // Preflight before spending on the manager. Recheck on actual handoff.
@@ -318,23 +355,27 @@ fn run_one(db:&mut Connection,req:&Request,external:bool,worker:Option<&Request>
     tx.execute("INSERT INTO runs(project,profile,state,started,heartbeat) VALUES(?1,?2,'running',?3,?3)",
         params![project.id,p.id,now()]).map_err(err)?;
     let id=tx.last_insert_rowid();
+    if req.batch!=0 {stats["run"]=json!(id);}
     tx.commit().map_err(err)?;
     let mut stopped=false;
     let mut beat=now();
     let result=providers::ask(p,project,&model,req,external,||{
         let state:String=db.query_row("SELECT state FROM runs WHERE id=?1",[id],|r|r.get(0)).map_err(err)?;
-        if state!="running"{stopped=true;return Err("Görev durduruldu.".into())}
+        if state!="running" || crate::team::check(db,req.batch).is_err(){stopped=true;return Err("Görev durduruldu.".into())}
         if now().saturating_sub(beat)>=8 {
             beat=now();
+            if req.batch!=0 {db.execute("UPDATE team_reports SET heartbeat=?1 WHERE id=?2",params![beat,req.batch]).map_err(err)?;}
             db.execute("UPDATE runs SET heartbeat=?1 WHERE id=?2",params![beat,id]).map_err(err)?;
         }
         Ok(())
     });
+    if req.batch!=0 {
+        if let Ok(reply)=&result {crate::team::measure(stats,reply);}
+    }
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
-    stopped |= tx.query_row("SELECT state='stopping' FROM runs WHERE id=?1",[id],|r|r.get::<_,bool>(0)).map_err(err)?;
+    stopped |= crate::team::check(&tx,req.batch).is_err() ||
+        tx.query_row("SELECT state!='running' FROM runs WHERE id=?1",[id],|r|r.get::<_,bool>(0)).map_err(err)?;
     let limited=result.as_ref().is_ok_and(|r|r.budget_stop);
-    let state=if stopped || limited {"stopped"}else if result.is_ok(){"finished"}else{"failed"};
-    tx.execute("UPDATE runs SET state=?1 WHERE id=?2",params![state,id]).map_err(err)?;
     let mut latest=Config::read(&tx)?;
     if let Ok(reply)=&result{
         record(&tx,p.id,reply)?;
@@ -347,6 +388,29 @@ fn run_one(db:&mut Connection,req:&Request,external:bool,worker:Option<&Request>
             latest.write(&tx)?;
         }
     }
+    // Serialize the final permission check, cancellation and write across CLI and desktop.
+    let mut changed=Vec::new();
+    let result=result.and_then(|mut reply|{
+        if reply.failed {return Err(format!("{} yanıt vermedi. Oturumu ve kotayı kontrol edin.",p.provider))}
+        if let Some(root)=edit_root.filter(|_|!stopped && !limited) {
+            let current=latest.profile(p.id)?;
+            let target=latest.project(project.id)?;
+            if current.rights(target)!=p.rights(project) || !current.can_write(target) || folder(target.path.as_ref())?!=root
+                || (external && (!latest.external || !target.external)) {
+                return Err("Görev sırasında izinler değişti. Dosyalara yazılmadı.".into())
+            }
+            if req.budget>0 && reply.tokens()>req.budget {return Err("Bütçe aşıldı. Dosyalara yazılmadı.".into())}
+            let nested:Vec<_>=latest.projects.iter().filter(|q|q.id!=project.id)
+                .filter_map(|q|folder(q.path.as_ref()).ok()).filter(|d|d.starts_with(&root)).collect();
+            let (paths,size)=crate::edits::apply_measured(&root,current.rights(target),&reply.text,&req.files,&nested)?;
+            changed=paths;
+            if req.batch!=0 {stats["written_bytes"]=json!(size);stats["written_files"]=json!(changed.len());}
+            reply.text=changed.join("\n");
+        }
+        Ok(reply)
+    });
+    let state=if stopped || limited {"stopped"}else if result.is_ok(){"finished"}else{"failed"};
+    tx.execute("UPDATE runs SET state=?1 WHERE id=?2",params![state,id]).map_err(err)?;
     trim(&tx,latest.history)?;
     tx.commit().map_err(err)?;
     if stopped {return Err("Görev durduruldu.".into())}
@@ -354,6 +418,7 @@ fn run_one(db:&mut Connection,req:&Request,external:bool,worker:Option<&Request>
     let tokens=reply.tokens();
     if limited {return Err(format!("Bütçeye ulaşıldı. Görev durduruldu. Bildirilen tüketim: {tokens} token."))}
     let mut response=json!({"id":id,"profile":p.id,"name":p.name,"reply":reply,"tokens":tokens});
+    if req.edit {response["changed"]=json!(changed)}
     if req.budget>0 {
         response["budget"]=json!(req.budget);
         response["over_budget"]=json!(tokens>req.budget);
