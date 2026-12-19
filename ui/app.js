@@ -659,6 +659,8 @@ function settings(){
         <p class="setting-note">${tr('Otomatik roller yalnızca son 15 dakikada ölçülmüş iki kotası da uygun hesapları kullanır. Önce 6 saat içinde sıfırlanacak haftalık kotalar değerlendirilir. Sabit hesap değişmez.','Automatic roles require two available quotas checked within 15 minutes. Weekly resets due within 6 hours take priority. Pinned accounts stay fixed.')}</p></section>
       <section class="panel"><h2 class="row">${icon('term')} ${tr('Harici yönetici','External manager')}</h2>
         ${toggle('external',tr('Yerel komutlara izin ver','Allow local commands'),cfg.external)}
+        ${toggle('open-new',tr('Yeni projeler ve profiller tam yetkiyle gelsin','New projects and profiles start with full authority'),cfg.open_new)}
+        <small>${tr('Açıkken yeni projelerde dosya yazma ve geniş yetki açık gelir, yeni profiller dosya oluşturabilir. Var olan projeler değişmez.','When on, new projects start with writes and wide authority, and new profiles may create files. Existing projects are unchanged.')}</small>
         <small>${tr('Claude Desktop gibi yerel uygulamalar izinli klasörlerden komut çalıştırabilir. İzin aynı Windows kullanıcısının diğer işlemlerini de kapsar.','Local apps such as Claude Desktop can run commands from approved folders. Other processes under the same Windows account also receive access.')}</small>
         ${cfg.projects.map(p=>toggle('allow'+p.id,esc(p.name),p.external)+
           toggle('edit'+p.id,tr('Dosya yazma','Write files')+' · '+esc(p.name),p.allow_edits)+
@@ -1152,6 +1154,7 @@ async function act(action,id){
         c.language=$('language').value
         c.still=!$('motion').checked
         c.external=$('external').checked
+        c.open_new=$('open-new').checked
         c.projects.forEach(p=>{
           p.external=$('allow'+p.id).checked
           p.allow_edits=$('edit'+p.id).checked

@@ -56,14 +56,14 @@ fn candidate(cfg:&Config,root:&Path,path:&str,o:&Options)->Result<Project>{
     for p in &cfg.profiles {
         if p.project!=0 || !p.access.read || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"){continue}
         if o.names.is_empty() || o.names.iter().any(|n|same(n,&p.name)){
-            grants.insert(p.id,Grant{edit:o.edit && p.access.edit,create:o.create});
+            grants.insert(p.id,Grant{edit:(o.edit || cfg.open_new) && p.access.edit,create:o.create || cfg.open_new});
         }
     }
     if grants.is_empty() || (!o.names.is_empty() && o.names.len()!=grants.len()){
         return Err("Seçilen profiller uygun değil veya yineleniyor.".into())
     }
     let allow_edits=grants.values().any(|g|g.edit || g.create);
-    Ok(Project{name:name.into(),path:path.into(),external:true,allow_edits,grants:Some(grants),..Default::default()})
+    Ok(Project{name:name.into(),path:path.into(),external:true,allow_edits,wide:cfg.open_new,grants:Some(grants),..Default::default()})
 }
 
 fn confirm(cfg:&Config,q:&Project)->bool{
@@ -191,6 +191,23 @@ mod tests {
         let revoked=via_ui.save(&mut db).unwrap();
         assert!(crate::jobs::choose(&revoked,&revoked.projects[0],&request,&[]).is_err());
         assert!(crate::reader::Reader::authorized(&revoked,1,q.id,"local").is_err());
+    }
+
+    #[test]
+    fn open_new_gives_new_projects_and_profiles_full_authority(){
+        let (mut db,path,file)=setup();
+        let mut cfg=Config::read(&db).unwrap();
+        cfg.open_new=true;
+        cfg.write(&db).unwrap();
+        register(&mut db,&path,&args("add"),&file,|_,_|true).unwrap();
+        let cfg=Config::read(&db).unwrap();
+        let q=&cfg.projects[0];
+        assert!(q.wide && q.allow_edits);
+        assert!(cfg.profile(1).unwrap().rights(q).create && cfg.profile(1).unwrap().rights(q).edit);
+        let mut ui=cfg.clone();
+        ui.profiles.push(Profile{name:"p9".into(),provider:"Claude".into(),
+            access:Access{read:true,edit:true,..Default::default()},..Default::default()});
+        assert!(ui.save(&mut db).unwrap().profiles.last().unwrap().access.create);
     }
 
     #[test]

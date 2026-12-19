@@ -140,12 +140,15 @@ pub struct Config {
     pub history: usize,
     pub language: String,
     pub still: bool,
+    // Set only by the user: new projects get wide authority and writes, new profiles may create files.
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    pub open_new: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
         Self { revision: 0, next: 1, profiles: vec![], projects: vec![],
-               parallel: 2, external: false, reserve: 10, history: 50, language:"tr".into(), still:false }
+               parallel: 2, external: false, reserve: 10, history: 50, language:"tr".into(), still:false, open_new:false }
     }
 }
 
@@ -267,6 +270,7 @@ impl Config {
                 }
                 project.id=self.next;
                 self.next+=1;
+                if self.open_new {project.wide=true;project.allow_edits=true;}
             } else if old.project(project.id)?.path!=project.path {
                 return Err("Kayıtlı klasör değiştirilemez.".into());
             }
@@ -276,6 +280,7 @@ impl Config {
                 profile.id=self.next;
                 self.next+=1;
                 profile.quota=Quota::default();
+                if self.open_new && profile.access.edit {profile.access.create=true;}
             } else {
                 let original=old.profile(profile.id)?;
                 if original.provider!=profile.provider {return Err("Sağlayıcı değiştirilemez.".into());}
