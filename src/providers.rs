@@ -781,7 +781,9 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
                 let path=codex_instructions(&root()?)?;
                 cmd.arg("-c").arg(format!("model_instructions_file={}",json!(path)));
             }
-            cmd.args(["exec","--ignore-user-config","--no-subagents","--json","--skip-git-repo-check"]);
+            cmd.args(["exec","--ignore-user-config","--json","--skip-git-repo-check"]);
+            // Codex refuses --no-subagents on resume; the multi_agent features stay disabled either way.
+            if session.is_empty(){cmd.arg("--no-subagents");}
             cmd.args(["--sandbox",if native {"workspace-write"}else{"read-only"}]);
             if external || request.edit || request.batch!=0 {cmd.arg("--ephemeral");}
             set_model(&mut cmd,model)?;
@@ -809,8 +811,14 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
         _=>return Err("Bu sağlayıcı için ayrı terminal kullanın.".into())
     }
     let (_job, mut child) = crate::process::spawn(cmd.creation_flags(HIDDEN)
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())).map_err(err)?;
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(err)?;
     let output=child.stdout.take().unwrap();
+    // Keep only the last stderr line, so a refusal says why without storing the whole log.
+    let errors=child.stderr.take().unwrap();
+    let complaint=thread::spawn(move||{
+        BufReader::new(errors.take(1024*1024)).lines().map_while(|v|v.ok())
+            .filter(|l|!l.trim().is_empty()).last().unwrap_or_default()
+    });
     let budget=request.budget;
     let (stop,stopping)=mpsc::channel();
     let reader=thread::spawn(move||{
@@ -866,7 +874,10 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
     // Gemini ends without a summary once an action is refused; its writes still stand.
     if !status.success() || reply.failed || (reply.text.is_empty() && reply.written.is_empty()){
         if request.batch!=0 {reply.failed=true;return Ok(reply)}
-        return Err(format!("{} yanıt vermedi. Giriş, model, izin ve kota durumunu kontrol edin. Başka profil kullanılmadı.",p.provider))
+        let why=if complaint.is_finished(){complaint.join().unwrap_or_default()}else{String::new()};
+        let why:String=why.trim().chars().take(240).collect();
+        let why=if why.is_empty(){String::new()}else{format!(" Araç: {why}")};
+        return Err(format!("{} yanıt vermedi. Giriş, model, izin ve kota durumunu kontrol edin. Başka profil kullanılmadı.{why}",p.provider))
     }
     Ok(reply)
 }
