@@ -862,7 +862,7 @@ function paintTeam(r){
       }
       return `<details class="permissions"><summary>${esc(profile(a.profile)?.name||'#'+a.profile)} · ${fmt(a.elapsed_ms)} ms${a.after?.length?' · ← '+a.after.join(', '):''}</summary>
       <small>${w?`CPU ${fmt(w.cpu_ms)} ms · Peak commit ${fmt(w.peak_commit)} B · I/O ↓${fmt(w.io_read)} ↑${fmt(w.io_write)} B · `:''}${tr('Okuma','Reads')} ${fmt(a.read_calls)} · ${tr('Yazılan dosyalar','Files written')} ${fmt(a.written_files)}</small>
-      ${a.run?`<p class="setting-note">${tr('Düşünme','Reasoning')} · ${esc(a.effort||'—')} · ${tr('5 saat','5 hours')} ${quota('short')} · ${tr('Haftalık','Weekly')} ${quota('weekly')}${a.retry_of?' · '+tr('Tekrar','Retries')+' #'+a.retry_of:''}</p>`:''}
+      ${a.run?`<p class="setting-note">${tr('Model','Model')} · ${esc(a.model||tr('varsayılan','default'))} · ${tr('Düşünme','Reasoning')} · ${esc(a.effort||'—')} ·${tr('5 saat','5 hours')} ${quota('short')} · ${tr('Haftalık','Weekly')} ${quota('weekly')}${a.retry_of?' · '+tr('Tekrar','Retries')+' #'+a.retry_of:''}</p>`:''}
       ${text?`<pre class="example">${esc(text)}</pre>`:''}</details>`
     }).join('')}`
 }

@@ -267,6 +267,22 @@ pub fn interactive(p:&Profile, project:Option<&Project>,model:&str)->Result<()> 
     Ok(())
 }
 
+// Models a team manager may pick for a worker. Claude takes its own aliases; Codex lists what
+// this account offers in its local cache. Gemini keeps the profile default.
+pub(crate) fn model_menu(p:&Profile)->Vec<String> {
+    match p.provider.as_str() {
+        "Claude"=>["opus","sonnet","haiku"].map(String::from).to_vec(),
+        "Codex"=>p.home().ok().and_then(|h|fs::read(h.join("models_cache.json")).ok())
+            .and_then(|b|serde_json::from_slice::<Value>(&b).ok())
+            .and_then(|v|v["models"].as_array().map(|m|m.iter()
+                .filter(|m|m["visibility"]=="list")
+                .filter_map(|m|m["slug"].as_str().filter(|s|validate_model(s).is_ok() && !s.is_empty()).map(String::from))
+                .take(8).collect()))
+            .unwrap_or_default(),
+        _=>Vec::new(),
+    }
+}
+
 pub(crate) fn validate_model(model:&str)->Result<()> {
     if model.starts_with('-') || model.len()>120 || !model.chars().all(|c|c.is_ascii_alphanumeric()||"._:/-".contains(c)){
         return Err("Geçersiz model kimliği.".into());

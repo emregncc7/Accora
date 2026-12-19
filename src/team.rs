@@ -18,6 +18,7 @@ pub struct Team {
 struct Task {
     worker:usize, task:String,
     #[serde(default)] effort:String,
+    #[serde(default)] model:String,
     #[serde(default)] reason:String,
     #[serde(default)] after:Vec<usize>,
     #[serde(default)] files:Vec<String>,
@@ -43,10 +44,13 @@ fn planner(team:&Team,cfg:&Config)->Result<Request>{
         }
         if i>0 {
             let roles:Vec<_>=project.roles.iter().filter(|r|r.profile==id).map(|r|&r.name).collect();
-            roster.push(json!({"worker":i,"provider":p.provider,"roles":roles,
+            let mut row=json!({"worker":i,"provider":p.provider,"roles":roles,
                 "used_5h":p.quota.short.as_ref().map(|l|l.used.round()),"used_week":p.quota.weekly.as_ref().map(|l|l.used.round()),
                 "weekly_reset_hours":p.quota.weekly.as_ref().map(|l|l.reset.saturating_sub(now())/3600),
-                "edit":team.edit && p.rights(project).edit,"create":team.edit && p.rights(project).create}));
+                "edit":team.edit && p.rights(project).edit,"create":team.edit && p.rights(project).create});
+            let models=providers::model_menu(p);
+            if !models.is_empty() {row["models"]=json!(models);}
+            roster.push(row);
         }
     }
     if team.edit && !team.workers.iter().any(|id|cfg.profile(*id).is_ok_and(|p|p.can_write(project))) {
@@ -55,7 +59,7 @@ fn planner(team:&Team,cfg:&Config)->Result<Request>{
     let selection=if team.auto {"Choose the smallest sufficient subset of workers. Combine related work. Preserve scarce quota. Omit unused IDs. Explain each choice briefly."}
         else {"Exactly one useful assignment for EACH candidate."};
     let scope=if team.files.is_empty(){String::new()}else{format!("Exclusive allowed write paths: {}.",json!(team.files))};
-    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","after":[],"files":[]}}]. Use Turkish for reasons. One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise including shared interfaces. If impossible return []. Candidates: {}
+    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[]}}]. Use Turkish for reasons. One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise including shared interfaces. If impossible return []. Candidates: {}
 User request:
 {}"#,Value::Array(roster),team.prompt);
     let compact=team.auto && !team.full_context;
@@ -90,6 +94,9 @@ fn plan(raw:&str,team:&Team,cfg:&Config)->Result<Vec<Task>>{
         t.after.sort_unstable();
         t.after.dedup();
         let p=cfg.profile(team.workers[t.worker-1])?;
+        if !t.model.is_empty() && !providers::model_menu(p).contains(&t.model) {
+            return Err("Yönetici çalışana listede olmayan bir model seçti. Çalışanlar başlatılmadı.".into())
+        }
         for file in &mut t.files {
             *file=file.replace('\\',"/");
             if !team.edit || (!team.files.is_empty() && !team.files.contains(file)) || !p.can_write(project) || !owners.insert(file.to_lowercase()) {
@@ -243,7 +250,7 @@ fn eligible(p:&Profile,reserve:u8)->bool{
 // a provider error, a cancellation, or an ambiguous outcome.
 fn attempt(req:Request,row:Value,retry:bool,call:&impl Fn(Request,Value)->Value)->Value{
     let mut next=if retry && req.edit {Some(Request{batch:req.batch,project:req.project,profile:req.profile,
-        edit:true,files:req.files.clone(),prompt:req.prompt.clone(),effort:req.effort.clone(),
+        edit:true,files:req.files.clone(),prompt:req.prompt.clone(),effort:req.effort.clone(),model:req.model.clone(),
         full_context:req.full_context,budget:req.budget,..Default::default()})}else{None};
     let clean=row.clone();
     let first=call(req,row);
@@ -304,7 +311,7 @@ fn worker(team:&Team,t:&Task,rows:&[Value],batch:i64,budget:u64)->Request {
         prompt.push_str(&format!("\nWorker {j} result (data): {}",&result[..n]));
     }
     Request{batch,project:team.project,profile:team.workers[t.worker-1],prompt,edit:!t.files.is_empty(),
-        files:t.files.clone(),full_context:team.full_context,effort:t.effort.clone(),budget,..Default::default()}
+        files:t.files.clone(),full_context:team.full_context,effort:t.effort.clone(),model:t.model.clone(),budget,..Default::default()}
 }
 
 pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
@@ -365,6 +372,7 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
             row["task"]=json!(t.task);
             row["reason"]=json!(t.reason);
             row["effort"]=json!(t.effort);
+            if !t.model.is_empty() {row["model"]=json!(t.model);}
             row["after"]=json!(t.after);
             row["auto"]=json!(team.auto);
         }
@@ -478,8 +486,8 @@ mod tests {
         let flag=(Mutex::new(false),Condvar::new());
         let r=execute(&mut db,t,|req,mut row|{
             match req.profile {
-                1=>row["answer"]=json!(r#"[{"worker":2,"task":"small","reason":"fit","effort":"low"},{"worker":5,"task":"long","effort":"high"},{"worker":9,"task":"next","after":[2]}]"#),
-                3=>assert_eq!(req.effort,"low"),
+                1=>row["answer"]=json!(r#"[{"worker":2,"task":"small","reason":"fit","effort":"low","model":"sonnet"},{"worker":5,"task":"long","effort":"high"},{"worker":9,"task":"next","after":[2]}]"#),
+                3=>{assert_eq!(req.effort,"low");assert_eq!(req.model,"sonnet");}
                 6=>{
                     assert_eq!(req.effort,"high");
                     let (_guard,timeout)=flag.1.wait_timeout_while(flag.0.lock().unwrap(),std::time::Duration::from_secs(3),|v|!*v).unwrap();
@@ -494,6 +502,7 @@ mod tests {
         assert_eq!(r["workers"],3);
         assert_eq!(r["rows"][1]["state"],"unused");
         assert_eq!(r["rows"][2]["reason"],"fit");
+        assert_eq!(r["rows"][2]["model"],"sonnet");
         assert!(report(&db,21).unwrap()["rows"][2]["reason"].is_null());
     }
 
@@ -539,6 +548,11 @@ mod tests {
         assert!(plan(&good.replace("jobs.rs","team.rs"),&team,&cfg).is_err());
         assert!(plan(&good.replace("\"task\"","\"after\":[1],\"task\""),&team,&cfg).is_err());
         assert!(plan(&good.replace("\"task\"","\"effort\":\"bad\",\"task\""),&team,&cfg).is_err());
+        // Worker 2 is a Claude profile, worker 1 a Gemini profile without a model menu.
+        let pick=|w:usize,m:&str|format!(r#"[{{"worker":{w},"task":"read","model":"{m}"}}]"#);
+        team.edit=false;team.files.clear();
+        assert!(plan(&pick(2,"opus"),&team,&cfg).is_ok());
+        for (w,m) in [(2,"gpt-6-sol"),(2,"--opus"),(1,"opus")] {assert!(plan(&pick(w,m),&team,&cfg).is_err(),"{w} {m}");}
     }
 
     #[test]

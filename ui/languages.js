@@ -281,6 +281,8 @@ const translations = {
   "New chat": ["Nuevo chat","Neuer Chat","Nouvelle discussion"],
   "Task settings": ["Ajustes de tarea","Aufgabeneinstellungen","Paramètres de la tâche"],
   "Reasoning": ["Razonamiento","Denkaufwand","Raisonnement"],
+  "Model": ["Modelo","Modell","Modèle"],
+  "default": ["predeterminado","Standard","par défaut"],
   "Default": ["Predeterminado","Standard","Par défaut"],
   "Low": ["Bajo","Niedrig","Faible"],
   "Medium": ["Medio","Mittel","Moyen"],
