@@ -582,6 +582,7 @@ mod tests {
         let pick=|w:usize,m:&str|format!(r#"[{{"worker":{w},"task":"read","model":"{m}"}}]"#);
         team.edit=false;team.files.clear();
         assert!(plan(&pick(2,"opus"),&team,&cfg).is_ok());
+        assert!(plan(&pick(2,"fable"),&team,&cfg).is_ok());
         for (w,m) in [(2,"gpt-6-sol"),(2,"--opus"),(1,"opus")] {assert!(plan(&pick(w,m),&team,&cfg).is_err(),"{w} {m}");}
     }
 

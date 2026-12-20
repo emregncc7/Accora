@@ -273,7 +273,7 @@ pub fn interactive(p:&Profile, project:Option<&Project>,model:&str)->Result<()> 
 // this account offers in its local cache. Gemini keeps the profile default.
 pub(crate) fn model_menu(p:&Profile)->Vec<String> {
     match p.provider.as_str() {
-        "Claude"=>["opus","sonnet","haiku"].map(String::from).to_vec(),
+        "Claude"=>["fable","opus","sonnet","haiku"].map(String::from).to_vec(),
         "Codex"=>p.home().ok().and_then(|h|fs::read(h.join("models_cache.json")).ok())
             .and_then(|b|serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v|v["models"].as_array().map(|m|m.iter()
