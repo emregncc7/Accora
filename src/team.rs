@@ -11,6 +11,8 @@ pub struct Team {
     pub project:u64, pub manager:u64, pub workers:Vec<u64>, pub prompt:String,
     pub edit:bool, pub budget:u64, pub full_context:bool,
     pub auto:bool, pub retry_failed:bool, pub files:Vec<String>,
+    // The project test already failed before the team started, so steps are not asked to repair it.
+    #[serde(skip)] pub broken_test:bool,
 }
 
 #[derive(Deserialize,Clone)]
@@ -401,6 +403,8 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
     }
     let test=if team.edit {cfg.project(team.project)?.test.clone()} else {String::new()};
     let root=folder(cfg.project(team.project)?.path.as_ref())?;
+    team.broken_test=!test.is_empty() && !crate::checks::run_test(&root,&test)?.0;
+    let broken=team.broken_test;
     let mut result=execute(db,team,|req,mut row|{
         match open(){
             Ok(mut conn)=>invoke(&mut conn,req,external,row),
@@ -410,6 +414,7 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
     // The team's result is checked once with the project's own test; fixes stay with the caller.
     if !test.is_empty() && result["state"]=="finished" {
         result["test"]=json!({"command":test,"passed":crate::checks::run_test(&root,&test)?.0});
+        if broken {result["test"]["broken_before"]=json!(true);}
     }
     Ok(result)
 }
@@ -419,7 +424,7 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let cfg=Config::read(&tx)?;
     let mut manager=planner(&team,&cfg)?;
-    let test=if team.edit {cfg.project(team.project)?.test.clone()} else {String::new()};
+    let test=if team.edit && !team.broken_test {cfg.project(team.project)?.test.clone()} else {String::new()};
     let root=folder(cfg.project(team.project)?.path.as_ref())?;
     let busy=active_runs(&tx)?;
     jobs::choose(&cfg,cfg.project(team.project)?,&manager,&busy)?;

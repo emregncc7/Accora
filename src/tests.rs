@@ -1142,6 +1142,25 @@ fn a_used_up_account_hands_over_only_to_an_automatic_one() {
     assert!(!jobs::exhausted(&mut db, &Request { task: 3, ..req.clone() }, "Seçilen profilin kotası dolu. Görev durduruldu."));
     assert!(!jobs::exhausted(&mut db, &req, "Profil bu projeye kapalı."));
 }
+
+#[test]
+fn a_test_that_failed_before_the_change_is_not_repaired() {
+    let mut db = memory();
+    let mut cfg = Config::default();
+    let path = env::current_dir().unwrap().display().to_string();
+    cfg.projects.push(Project { id: 9, path, allow_edits: true, test: "exit 1".into(), ..Default::default() });
+    cfg.next = 10;
+    cfg.write(&db).unwrap();
+    let req = Request { project: 9, profile: 1, edit: true, prompt: "x".into(), ..Default::default() };
+    let mut v = serde_json::json!({"tokens": 5});
+    jobs::test_and_repair(&mut db, &req, &mut v, true).unwrap();
+    assert_eq!((v["test"]["passed"].as_bool(), v["test"]["broken_before"].as_bool()), (Some(false), Some(true)));
+    assert!(v["repair"].is_null());
+    // A new failure still gets the repair round (here it fails, as profile 1 does not exist).
+    let mut v = serde_json::json!({"tokens": 5});
+    jobs::test_and_repair(&mut db, &req, &mut v, false).unwrap();
+    assert!(v["repair"].is_object() && v["test"]["broken_before"].is_null());
+}
 #[test]
 fn the_answering_model_is_recorded() {
     let mut r = Reply::default();

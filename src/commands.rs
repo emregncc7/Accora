@@ -49,6 +49,7 @@ pub const HELP:&str="Accora · yerel proje komutları
 Mesaj yerine - ile standart girdiden okuyabilirsiniz.
 Eş zamanlı sınır doluysa veya bellek azsa run, edit, task run ve task verify en fazla 10 dakika bekler.
 edit ve task run bittikten sonra projenin test komutu çalışır; kalırsa aynı profile tek onarım turu verilir.
+Test işten önce de kalıyorsa onarım yapılmaz; sonuçta test.broken_before görünür.
 Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla devam eder (task run hariç).
 Bir yönetici ajan Accora'yı çağırıyorsa tek komut gönderip sonucu beklesin; status ile sürekli sorgulamasın.
 status çalışan iş için geçen süreyi (elapsed_s) ve o ana kadar yazılan dosyaları (written_files) gösterir.

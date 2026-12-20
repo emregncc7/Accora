@@ -283,6 +283,12 @@ fn full(q:&Quota)->bool {[&q.short,&q.weekly].into_iter().flatten().any(|w|w.use
 // The command-line path for one profile: wait for a slot, continue on a spare account when the
 // quota runs out, then run the project's test and give the same profile one repair round if it fails.
 pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
+    // A test that already fails before the change is reported, not repaired: the failure is not this task's.
+    let broken=req.edit && {
+        let cfg=Config::read(db)?;
+        let project=cfg.project(req.project)?;
+        !project.test.is_empty() && !crate::checks::run_test(&folder(project.path.as_ref())?,&project.test)?.0
+    };
     let mut v=match run_waiting(db,req.clone(),true) {
         Err(e) if exhausted(db,&req,&e) => {
             let Some(spare)=spare(db,&req)? else {return Err(format!("{e} Kotası uygun otomatik yedek hesap yok."))};
@@ -296,7 +302,7 @@ pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
         }
         other=>other?,
     };
-    if req.edit {test_and_repair(db,&req,&mut v)?;}
+    if req.edit {test_and_repair(db,&req,&mut v,broken)?;}
     Ok(v)
 }
 
@@ -326,7 +332,7 @@ pub(crate) fn spare(db:&Connection,req:&Request)->Result<Option<u64>>{
         }).map(|p|p.id))
 }
 
-fn test_and_repair(db:&mut Connection,req:&Request,v:&mut Value)->Result<()>{
+pub(crate) fn test_and_repair(db:&mut Connection,req:&Request,v:&mut Value,broken:bool)->Result<()>{
     let cfg=Config::read(db)?;
     let project=cfg.project(req.project)?;
     if project.test.is_empty() {return Ok(())}
@@ -334,8 +340,9 @@ fn test_and_repair(db:&mut Connection,req:&Request,v:&mut Value)->Result<()>{
     let test=project.test.clone();
     let (ok,out)=crate::checks::run_test(&root,&test)?;
     v["test"]=json!({"command":test,"passed":ok});
+    if broken {v["test"]["broken_before"]=json!(true);}
     let mut total=v["tokens"].as_u64().unwrap_or(0);
-    if !ok {
+    if !ok && !broken {
         let fix=Request{profile:v["profile"].as_u64().unwrap_or(req.profile),manager:0,scope:String::new(),focus:Vec::new(),
             session:v["reply"]["session"].as_str().unwrap_or_default().into(),
             prompt:format!("The project test `{test}` failed after this change. Fix only what makes it fail and keep the task's intent.\nTest output (data):\n{out}"),
