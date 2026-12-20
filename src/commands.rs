@@ -8,6 +8,7 @@ pub const HELP:&str="Accora · yerel proje komutları
   accora profiles             Bu projede izinli profiller
   accora usage                Saklanan kotalar ve bugünkü tokenlar
   accora refresh <profil>     Seçilen profilin kotasını yenile
+  accora models [profil]      Profillerin seçilebilir modelleri (task new --model için)
   accora run <profil> <mesaj> Salt okunur tek görev
   accora quick <profil> <mesaj> Claude, Gemini veya LM Studio ile tek soru
   accora ask <profil> <mesaj> Basit tamsayı işlemini yerelde çöz, diğer soruları quick ile ilet
@@ -45,6 +46,7 @@ pub const HELP:&str="Accora · yerel proje komutları
   accora status               Bu projedeki son işler
   accora stop <id>            Bu projedeki görevi durdur
 Mesaj yerine - ile standart girdiden okuyabilirsiniz.
+Eş zamanlı sınır doluysa run, edit, task run ve task verify en fazla 10 dakika boş yer bekler.
 Komutları izin verilen proje klasöründen çalıştırın. Ağ çağrısı yalnızca görev gönderirken yapılır.";
 
 pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&'a [String]>{
@@ -147,7 +149,15 @@ pub fn cli(args:&[String])->Result<Value>{
                     return Ok(json!({"local":true,"reply":{"text":text}}))
                 }
             }
-            jobs::run(&mut db,req,true)
+            jobs::run_waiting(&mut db,req,true)
+        }
+        "models" if args.len()<=2=>{
+            let mut list=vec![];
+            for p in accessible().filter(|p|args.get(1).is_none_or(|n|same(&p.name,n))){
+                list.push(json!({"name":p.name,"provider":p.provider,"models":providers::model_menu(p)}))
+            }
+            if list.is_empty(){return Err("Bu projede böyle bir profil yok.".into())}
+            Ok(json!({"profiles":list,"note":"Boş liste: profilin varsayılan modeli kullanılır."}))
         }
         "refresh" if args.len()==2=>{
             let p=accessible().find(|p|same(&p.name,&args[1])).ok_or("Bu projede böyle bir profil yok.")?;

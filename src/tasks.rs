@@ -154,7 +154,7 @@ LEFT OFF: <up to 10 lines: what is done, what remains, the next step>";
     let req=Request{project:project.id,profile:p,edit:true,files:t.files.clone(),model:t.model.clone(),effort:t.effort.clone(),
         prompt,task:id,..Default::default()};
     db.execute("UPDATE tasks SET owner=?1,updated=?2 WHERE id=?3",params![p,now(),id]).map_err(err)?;
-    let result=jobs::run(db,req,true);
+    let result=jobs::run_waiting(db,req,true);
     let mut criteria=t.criteria.clone();
     let (state,progress)=match &result {
         Err(e)=>("FAILED",format!("FAILED: {}",e.lines().next().unwrap_or(""))),
@@ -195,7 +195,7 @@ Claude and Gemini checkers may run only {commands}, each as one plain command. I
 At the very end write exactly one line per criterion and then the status:
 CRITERION <n>: PASS|FAIL — <evidence: file:line or what you observed>
 STATUS: COMPLETED AND VERIFIED only if every criterion passes with evidence; otherwise COMPLETED BUT UNVERIFIED, PARTIALLY COMPLETED, INCONCLUSIVE, BLOCKED or FAILED",t.files);
-    let v=jobs::run(db,Request{project:project.id,profile:p,prompt,task:id,check:true,..Default::default()},true)?;
+    let v=jobs::run_waiting(db,Request{project:project.id,profile:p,prompt,task:id,check:true,..Default::default()},true)?;
     let text=v["reply"]["text"].as_str().unwrap_or("");
     let mut criteria=t.criteria.clone();
     for c in &mut criteria {c.done=false;c.evidence.clear();}

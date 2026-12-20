@@ -1084,3 +1084,23 @@ fn quota_refresh_does_not_block_an_open_settings_page() {
     assert_eq!(saved.parallel, 6);
     assert_eq!(saved.profiles[0].quota.weekly.as_ref().unwrap().used, 40.0);
 }
+#[test]
+fn a_full_slot_waits_and_a_spent_failure_is_not_retried() {
+    let mut db = database(std::path::Path::new(":memory:")).unwrap();
+    let mut calls = 0;
+    let v = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 60, |_, _, _| {
+        calls += 1;
+        if calls < 2 { Err(jobs::LIMIT.to_string()) } else { Ok(json!({"state":"finished"})) }
+    }).unwrap();
+    assert_eq!((calls, &v["state"]), (2, &json!("finished")));
+    assert!(v["waited"].as_u64().unwrap() >= 1);
+    calls = 0;
+    let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 60, |_, _, _| {
+        calls += 1;
+        Err(format!("{} Yönetici: 50 token.", jobs::LIMIT))
+    }).unwrap_err();
+    assert_eq!(calls, 1);
+    assert!(e.ends_with("50 token."));
+    let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 0, |_, _, _| Err(jobs::LIMIT.to_string())).unwrap_err();
+    assert!(e.starts_with(jobs::LIMIT) && e.contains("beklendi"));
+}

@@ -48,7 +48,7 @@ pub fn update_quota(db:&mut Connection,id:u64,result:Result<Quota>,login:bool)->
     Ok(saved)
 }
 
-#[derive(Default,serde::Deserialize)]
+#[derive(Clone,Default,serde::Deserialize)]
 #[serde(default)]
 pub struct Request {
     pub project:u64,
@@ -142,7 +142,7 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
     }
     req.check_access(p,project)?;
     if busy.iter().any(|(_,profile)|*profile==id){return Err(format!("{} zaten çalışıyor.",p.name))}
-    if busy.len()>=cfg.parallel{return Err("Eş zamanlı ajan sınırına ulaşıldı.".into())}
+    if busy.len()>=cfg.parallel{return Err(LIMIT.into())}
     if [&p.quota.short,&p.quota.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now()){
         return Err("Seçilen profilin kotası dolu. Görev durduruldu.".into())
     }
@@ -214,7 +214,7 @@ pub(crate) fn prepare_quotas(
         return Err("Proje izni değişti.".into())
     }
     let busy=active_runs(db)?;
-    if busy.len()>=cfg.parallel{return Err("Eş zamanlı ajan sınırına ulaşıldı.".into())}
+    if busy.len()>=cfg.parallel{return Err(LIMIT.into())}
     let mut ids=vec![];
     let mut auto=None;
     if req.role.is_empty(){ids.push(req.profile)}
@@ -259,6 +259,34 @@ pub(crate) fn prepare_quotas(
         update_quota(db,id,value,false)?;
     }
     Ok(())
+}
+
+pub(crate) const LIMIT:&str="Eş zamanlı ajan sınırına ulaşıldı.";
+
+// A command-line task waits in its own call for a free slot instead of failing; nothing runs in the background.
+// The exact message comes only from checks made before any tokens are spent, so a retry never pays twice.
+pub fn run_waiting(db:&mut Connection,req:Request,external:bool)->Result<Value>{
+    run_waiting_for(db,req,external,600,|db,req,external|run(db,req,external))
+}
+
+pub(crate) fn run_waiting_for(db:&mut Connection,req:Request,external:bool,limit:u64,
+    mut start:impl FnMut(&mut Connection,Request,bool)->Result<Value>)->Result<Value>{
+    let begun=now();
+    let mut waited=0;
+    loop {
+        match start(db,req.clone(),external) {
+            Err(e) if e==LIMIT && now().saturating_sub(begun)<limit => {
+                std::thread::sleep(std::time::Duration::from_secs(3));
+                waited=now().saturating_sub(begun);
+            }
+            Err(e) if e==LIMIT => return Err(format!("{LIMIT} {waited} saniye boş yer beklendi.")),
+            Ok(mut v) => {
+                if waited>0 {v["waited"]=json!(waited)}
+                return Ok(v)
+            }
+            other => return other,
+        }
+    }
 }
 
 pub fn run(db:&mut Connection,mut req:Request,external:bool)->Result<Value>{
