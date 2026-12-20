@@ -670,17 +670,30 @@ const benchRuns=[
   ['Codex Desktop + Accora ekibi','Codex Desktop + Accora team',569,3380,44],
   ['Accora · tek Codex','Accora · single Codex',186,422,38],
   ['Accora · otomatik ekip','Accora · automatic team',368,668,43]]
+// Two real tasks given through the starter text: where the tokens went (thousands).
+const benchTasks=[
+  ['Yıldız ve kayıt düzeltmesi','Star and save fix',5,96,[492,237,565]],
+  ['Sürüm 3: ses, görsel, 10 bölüm','Version 3: sound, visuals, 10 levels',24,117,[2583,1731,2263]]]
 function benchmark(){
-  const chart=(title,i,show)=>{
-    const max=Math.max(...benchRuns.map(r=>r[i]))
-    return `<section class="panel"><h2>${title}</h2>${benchRuns.map(r=>`<div class="bench" title="${esc(tr(r[0],r[1]))}: ${show(r[i])}"><span class="truncate">${esc(tr(r[0],r[1]))}</span><span class="track"><span style="width:${r[i]/max*100}%"></span></span><b>${show(r[i])}</b></div>`).join('')}</section>`
+  const bars=(rows,max,show)=>rows.map(([name,v])=>`<div class="bench" title="${esc(name)}: ${show(v)}"><span class="truncate">${esc(name)}</span><span class="track"><span style="width:${v/max*100}%"></span></span><b>${show(v)}</b></div>`).join('')
+  const chart=(title,i,show)=>`<section class="panel"><h2>${title}</h2>${bars(benchRuns.map(r=>[tr(r[0],r[1]),r[i]]),Math.max(...benchRuns.map(r=>r[i])),show)}</section>`
+  const thousands=v=>v.toLocaleString(locale())
+  const parts=[tr('Codex Desktop','Codex Desktop'),tr('Güvenlik denetçisi (guardian)','Safety reviewer (guardian)'),tr('Accora hesapları','Accora accounts')]
+  const top=Math.max(...benchTasks.flatMap(t=>t[4]))
+  const task=t=>{
+    const sum=t[4].reduce((a,b)=>a+b,0)
+    return `<section class="panel"><h2>${esc(tr(t[0],t[1]))}</h2><small>${tr(`Toplam ${thousands(sum)} bin token · ${t[2]} dk · ${t[3]}/${t[3]} test geçti`,`Total ${thousands(sum)}k tokens · ${t[2]} min · ${t[3]}/${t[3]} tests passed`)}</small>${bars(t[4].map((v,i)=>[parts[i],v]),top,thousands)}</section>`
   }
-  $('page').innerHTML=heading('Benchmark')+`<p><small>${tr('Aynı görev (Farm oyunu, sürüm 2) · 20 Aralık 2026 · Gizli testler her koşuda 12/12 geçti.','Same task (Farm game, version 2) · 20 Dec 2026 · Hidden tests passed 12/12 in every run.')}</small></p><div class="groups">`+
+  $('page').innerHTML=heading('Benchmark')+
+    `<h2>${tr('Aynı görev, dört yol','Same task, four ways')}</h2><p><small>${tr('Farm oyunu, sürüm 2 · 20 Aralık 2026 · Gizli testler her koşuda 12/12 geçti.','Farm game, version 2 · 20 Dec 2026 · Hidden tests passed 12/12 in every run.')}</small></p><div class="groups">`+
     chart(tr('Süre · dakika (az olan iyi)','Time · minutes (lower is better)'),2,v=>(v/60).toFixed(1))+
-    chart(tr('Token · bin (az olan iyi)','Tokens · thousands (lower is better)'),3,v=>v.toLocaleString(locale()))+
-    chart(tr('Kör denetim puanı · 60 üzerinden','Blind review score · out of 60'),4,v=>v+'/60')+`</div>`
+    chart(tr('Token · bin (az olan iyi)','Tokens · thousands (lower is better)'),3,thousands)+
+    chart(tr('Kör denetim puanı · 60 üzerinden','Blind review score · out of 60'),4,v=>v+'/60')+`</div>`+
+    `<h2>${tr('Codex Desktop + Accora ile gerçek görevler','Real tasks with Codex Desktop + Accora')}</h2><p><small>${tr('Başlangıç metniyle verildi · Token nereye gitti · bin','Given with the starter text · Where the tokens went · thousands')}</small></p><div class="groups">`+
+    benchTasks.map(task).join('')+`</div>`
 }
-function settings(){  const number=(id,title,value,min,max)=>`<label class="field">${title}<input type="number" id="${id}" value="${value}" min="${min}" max="${max}" required></label>`
+function settings(){
+  const number=(id,title,value,min,max)=>`<label class="field">${title}<input type="number" id="${id}" value="${value}" min="${min}" max="${max}" required></label>`
   $('page').innerHTML=heading(tr('Ayarlar','Settings'),`<button class="primary" data-action="save-settings">${tr('Kaydet','Save')}</button>`)+`
     <div class="groups">
       <section class="panel"><h2 class="row">${icon('gear')} ${tr('Görünüm','Appearance')}</h2>
