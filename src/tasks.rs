@@ -187,7 +187,7 @@ pub fn verify(db:&mut Connection,project:&Project,id:u64,profile:&str)->Result<V
     let p=profile_id(&cfg,project,profile)?;
     if t.owner==0 && t.state=="NOT STARTED" {return Err("Görev henüz yürütülmedi.".into())}
     if p==t.owner {return Err("Denetimi görevi yapan profilden farklı bir profil yapmalı.".into())}
-    if cfg.profile(p)?.provider=="DeepSeek" {return Err("Denetim için dosya okuyabilen bir profil seçin.".into())}
+    if api_only(&cfg.profile(p)?.provider) {return Err("Denetim için dosya okuyabilen bir profil seçin.".into())}
     let commands=if project.test.is_empty(){"`git status` and `git diff`".to_string()}else{format!("`{}`, `git status` and `git diff`",project.test)};
     let prompt=context(db,project.id,&t)?+&format!("Files: {:?}
 You are the independent checker. Do not trust the implementer's report: open the files and check each criterion yourself.

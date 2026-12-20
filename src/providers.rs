@@ -151,6 +151,8 @@ const RISKY:[&str;17]=["Remove-Item","rm","del","erase","rd","rmdir","ri","git p
     "git checkout","git restore","git rebase","git commit","wrangler","vercel","Format-Volume"];
 
 pub(crate) const DEEPSEEK_ONLY:&str="DeepSeek yalnızca doğrudan metin sorularını ve dosya listeli düzenlemeleri destekler.";
+pub(crate) const LOCAL_ONLY:&str="LM Studio yalnızca doğrudan metin sorularını ve dosya listeli düzenlemeleri destekler.";
+pub(crate) fn only(provider:&str)->&'static str {if provider=="DeepSeek"{DEEPSEEK_ONLY}else{LOCAL_ONLY}}
 
 // Antigravity compares Windows paths without the drive letter and with forward slashes.
 fn agy_path(path:&Path)->String {
@@ -740,18 +742,21 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
     if !p.in_project(project){return Err("Bu profil projeye kapalı.".into())}
     folder(Path::new(&project.path))?;
     if session.len()>100 || !session.bytes().all(|c|c.is_ascii_hexdigit()||c==b'-') || session.starts_with('-'){return Err("Oturum kimliği geçersiz.".into())}
-    if p.provider=="DeepSeek" {
-        if external || request.quick==request.edit || request.manager!=0 || !request.focus.is_empty() || !session.is_empty()
+    if api_only(&p.provider) {
+        // Paid DeepSeek stays in the app; the local server may also answer Claude Desktop.
+        if (external && p.provider=="DeepSeek") || request.quick==request.edit || request.manager!=0 || !request.focus.is_empty() || !session.is_empty()
             || (request.edit && request.files.is_empty()) {
-            return Err(DEEPSEEK_ONLY.into())
+            return Err(only(&p.provider).into())
         }
-        if !request.edit {return crate::deepseek::ask(p.id,model,&request.prompt,request.budget,false,check)}
+        let send=|prompt:&str,check|if p.provider=="DeepSeek"{crate::deepseek::ask(p.id,model,prompt,request.budget,request.edit,check)}
+            else{crate::local::ask(model,prompt,request.budget,request.edit,check)};
+        if !request.edit {return send(&request.prompt,check)}
         // The API has no tools: send only the listed files. Accora checks and applies the JSON answer.
         let root=folder(Path::new(&project.path))?;
         let sources=crate::edits::listed_sources(&root,&request.files,nested,256*1024)?;
         let prompt=crate::edits::prompt_with(p.rights(project),request,"You have no tools. The listed files follow the task.")
             +"\nFiles:"+&sources;
-        return crate::deepseek::ask(p.id,model,&prompt,request.budget,true,check)
+        return send(&prompt,check)
     }
     let mut cmd=command(p)?;
     let isolated=request.isolated();

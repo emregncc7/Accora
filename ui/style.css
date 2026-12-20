@@ -121,7 +121,7 @@ option{background:#191d23;color:var(--text)}
 .preview{align-items:center;justify-content:center;min-height:265px;text-align:center}
 .preview strong{font-size:21px;max-width:100%;overflow-wrap:anywhere}
 .preview canvas{width:195px}
-.choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.choices{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px}
 .choice{padding:21px 8px;background:#14171b;font-size:16px;font-weight:600}
 .choice svg{width:24px;height:24px}
 .choice.active,.role.active{border-color:var(--mint);color:var(--text);background:linear-gradient(120deg,#192d29,#101918)}
@@ -188,7 +188,7 @@ dialog .quota{grid-template-columns:1fr 55px 72px}
 @media(max-width:960px){
   body{grid-template-columns:165px minmax(0,1fr)}
   .groups,.split{grid-template-columns:1fr}
-  .choices{grid-template-columns:1fr 1fr}
+  .choices{grid-template-columns:repeat(3,minmax(0,1fr))}
   .choice{padding:12px}
   .item{font-size:12px;grid-template-columns:1.3fr 1.3fr 1.2fr 1.2fr .7fr .7fr 50px;gap:6px;min-height:42px}
   .stamp{gap:3px;font-size:11px}.item .provider{gap:3px}.item .provider svg{width:13px}

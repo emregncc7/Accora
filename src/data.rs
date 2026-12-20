@@ -217,11 +217,11 @@ impl Config {
         }
         for (i,p) in self.profiles.iter().enumerate() {
             let a=p.access;
-            // DeepSeek has no local tool, so it never gets a terminal.
-            if (!a.read && (a.edit || a.create || a.terminal)) || (p.provider=="DeepSeek" && a.terminal) {
+            // API providers have no local tool, so they never get a terminal.
+            if (!a.read && (a.edit || a.create || a.terminal)) || (api_only(&p.provider) && a.terminal) {
                 return Err("Dosya erişim izinlerini kontrol edin.".into())
             }
-            if !label(&p.name) || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"DeepSeek") {
+            if !label(&p.name) || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"DeepSeek"|"LMStudio") {
                 return Err("Profil adı veya sağlayıcı geçersiz.".into());
             }
             if self.profiles[..i].iter().any(|a| same(&a.name,&p.name) || a.id==p.id) {
@@ -334,6 +334,9 @@ pub fn active_runs(db:&Connection)->Result<Vec<(u64,u64)>> {
     rows.collect::<rusqlite::Result<_>>().map_err(err)
 }
 
+/// Providers reached over an API: no local tool, terminal or session, only text and edits to listed files.
+pub fn api_only(provider:&str)->bool {matches!(provider,"DeepSeek"|"LMStudio")}
+
 impl Profile {
     pub fn in_project(&self,q:&Project)->bool {
         self.permits(q.id) && q.grants.as_ref().is_none_or(|g|self.access.read && self.provider!="DeepSeek" && g.contains_key(&self.id))
@@ -350,7 +353,7 @@ impl Profile {
     pub fn can_write(&self,project:&Project)->bool {
         let a=self.rights(project);
         project.allow_edits && a.read && (a.edit || a.create)
-            && matches!(self.provider.as_str(),"Claude"|"Gemini"|"Codex"|"DeepSeek")
+            && matches!(self.provider.as_str(),"Claude"|"Gemini"|"Codex"|"DeepSeek"|"LMStudio")
     }
     pub fn permits(&self, project:u64)->bool { self.project==0 || self.project==project }
 

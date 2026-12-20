@@ -127,17 +127,17 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
     }
     let p=cfg.profile(id)?;
     if !p.in_project(project){return Err("Profil bu projeye kapalı.".into())}
-    if p.provider=="DeepSeek" {
-        if !crate::deepseek::connected(id) {return Err("DeepSeek API anahtarını bu oturum için bağlayın.".into())}
+    if api_only(&p.provider) {
+        if p.provider=="DeepSeek" && !crate::deepseek::connected(id) {return Err("DeepSeek API anahtarını bu oturum için bağlayın.".into())}
         if req.quick==req.edit || (req.edit && req.files.is_empty()) || req.manager!=0 || !req.focus.is_empty() || !req.session.is_empty() || !req.role.is_empty() {
-            return Err(providers::DEEPSEEK_ONLY.into())
+            return Err(providers::only(&p.provider).into())
         }
     }
     let team_effort=(req.batch!=0 || req.task!=0) && matches!(p.provider.as_str(),"Claude"|"Codex") && matches!(req.effort.as_str(),"low"|"medium"|"high");
     if !req.effort.is_empty() && !team_effort && (p.provider!="Gemini" || !matches!(req.effort.as_str(),"none"|"low"|"medium"|"high"|"xhigh"|"max")) {
         return Err("Geçerli bir Gemini düşünme seviyesi seçin.".into())
     }
-    if req.isolated() && (!matches!(p.provider.as_str(),"Claude"|"Gemini"|"DeepSeek") || req.edit || !req.session.is_empty()) {
+    if req.isolated() && (!matches!(p.provider.as_str(),"Claude"|"Gemini"|"DeepSeek"|"LMStudio") || req.edit || !req.session.is_empty()) {
         return Err("Hızlı soru için yeni bir Claude veya Gemini isteği gerekli.".into())
     }
     req.check_access(p,project)?;
@@ -271,7 +271,7 @@ pub fn run(db:&mut Connection,mut req:Request,external:bool)->Result<Value>{
         return Err("Kapsam seçimi için yönetici ve proje incelemesi gerekli.".into())
     }
     if !external && req.quick && req.manager==0 && !req.edit && req.session.is_empty() && req.focus.is_empty() &&
-        Config::read(db)?.profile(req.profile)?.provider!="DeepSeek" {
+        !api_only(&Config::read(db)?.profile(req.profile)?.provider) {
         if let Some(text)=local_answer(&req.prompt) {
             return Ok(json!({"local":true,"reply":{"text":text,"session":""}}))
         }

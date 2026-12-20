@@ -65,6 +65,19 @@ fn deepseek_requires_explicit_session() {
 }
 
 #[test]
+fn local_model_needs_no_key_and_stays_api_only() {
+    let mut c=config();
+    c.profiles[0].provider="LMStudio".into();
+    let task=Request{profile:1,..Default::default()};
+    assert_eq!(jobs::choose(&c,&c.projects[0],&task,&[]).unwrap_err(),crate::providers::LOCAL_ONLY);
+    let quick=Request{profile:1,quick:true,..Default::default()};
+    assert!(jobs::choose(&c,&c.projects[0],&quick,&[]).is_ok());
+    assert!(crate::providers::binary("LMStudio").is_none());
+    c.profiles[0].access=Access{read:true,terminal:true,..Default::default()};
+    assert!(c.save(&mut memory()).is_err(), "a local model has no terminal");
+}
+
+#[test]
 fn deepseek_edits_only_listed_files_offline() {
     use std::fs;
     let mut db=memory();

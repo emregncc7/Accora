@@ -5,6 +5,7 @@ mod data;
 mod deepseek;
 mod edits;
 mod jobs;
+mod local;
 mod process;
 mod registration;
 mod providers;

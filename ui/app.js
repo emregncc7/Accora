@@ -5,8 +5,11 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, ch => ({
   '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
 })[ch])
 const unix = () => Math.floor(Date.now()/1000)
-const brands = ['Codex','Claude','Gemini','DeepSeek']
-const colors = {Codex:'#64efd0', Claude:'#ff9969', DeepSeek:'#63c2ff', Gemini:'#c894ff', Desktop:'#ff9969'}
+const brands = ['Codex','Claude','Gemini','DeepSeek','LMStudio']
+const colors = {Codex:'#64efd0', Claude:'#ff9969', DeepSeek:'#63c2ff', Gemini:'#c894ff', LMStudio:'#a6e37d', Desktop:'#ff9969'}
+// API providers have no local tool: direct text questions and edits to listed files only.
+const apiOnly = name => ['DeepSeek','LMStudio'].includes(name)
+const brandName = name => ({Desktop:'Claude Desktop',LMStudio:'LM Studio'})[name] || name
 const paths = {
   grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   people:'M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M16 4a3 3 0 0 1 0 6M18 14q4 1 4 6',
@@ -19,10 +22,11 @@ const paths = {
   Codex:'M12 2l8.7 5v10L12 22l-8.7-5V7z M3.3 7l8.7 5 8.7-5M12 12v10',
   Claude:'M12 2v20M2 12h20M5 5l14 14M5 19 19 5M8 3l8 18M3 8l18 8M8 21l8-18M3 16l18-8',
   Gemini:'M12 2Q11 11 2 12q9 1 10 10 1-9 10-10Q13 11 12 2Z',
-  DeepSeek:'M2 8q4 12 15 3l5-5-1 5 1 4-5-2Q9 25 2 8z'
+  DeepSeek:'M2 8q4 12 15 3l5-5-1 5 1 4-5-2Q9 25 2 8z',
+  LMStudio:'M6 6h12v12H6z M10 10h4v4h-4z M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4'
 }
 const icon = key => `<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="${paths[key]}"/></svg>`
-const provider = name => `<span class="provider" style="--tone:${colors[name]}">${icon(name==='Desktop'?'Claude':name)}${name==='Desktop'?'Claude Desktop':esc(name)}</span>`
+const provider = name => `<span class="provider" style="--tone:${colors[name]}">${icon(name==='Desktop'?'Claude':name)}${esc(brandName(name))}</span>`
 const options = (pairs, selected) => pairs.map(([id,name]) =>
   `<option value="${esc(id)}" ${String(id)===String(selected)?'selected':''}>${esc(name)}</option>`).join('')
 const checked = v => v?'checked':''
@@ -47,10 +51,10 @@ function allowed(id){
   const list=cfg.profiles.filter(p=>!p.project||p.project===id)
   const grants=cfg.projects.find(q=>q.id===id)?.grants
   if(!grants)return list
-  return list.filter(p=>grants[p.id]&&permissions(p).read&&supportsQuota(p)).map(p=>({...p,
+  return list.filter(p=>grants[p.id]&&permissions(p).read&&grantable(p)).map(p=>({...p,
     access:{read:true,edit:grants[p.id].edit&&permissions(p).edit,create:grants[p.id].create,terminal:false}}))
 }
-const choices = ps => ps.map(p=>[p.id,`${p.name} · ${p.provider}`])
+const choices = ps => ps.map(p=>[p.id,`${p.name} · ${brandName(p.provider)}`])
 const dialogs = $('modal')
 const chats = new Map()
 
@@ -116,6 +120,11 @@ function localizedError(error){
     'DeepSeek API yanıt vermedi. Anahtarı, bakiyeyi ve bağlantıyı kontrol edin.':'DeepSeek API request failed. Check the key, balance and connection.',
     'DeepSeek API anahtarını bu oturum için bağlayın.':'Connect a DeepSeek API key for this session.',
     'DeepSeek yalnızca doğrudan metin sorularını ve dosya listeli düzenlemeleri destekler.':'DeepSeek supports direct text questions and edits to listed files only.',
+    'LM Studio yalnızca doğrudan metin sorularını ve dosya listeli düzenlemeleri destekler.':'LM Studio supports direct text questions and edits to listed files only.',
+    'LM Studio yanıt vermedi. Sunucuyu başlatıp modeli yükleyin (127.0.0.1:1234).':'LM Studio did not respond. Start its server and load a model (127.0.0.1:1234).',
+    'LM Studio\'da yüklü bir dil modeli yok. Önce modeli yükleyin.':'No language model is loaded in LM Studio. Load one first.',
+    'Seçilen model LM Studio\'da yüklü değil.':'The selected model is not loaded in LM Studio.',
+    'Model token sınırına düşünürken ulaştı. Daha kısa bir soru deneyin.':'The model reached its token limit while thinking. Try a shorter question.',
     'Her profil için benzersiz bir ad seçin.':'Choose a unique profile name.',
     'Profil adı veya sağlayıcı geçersiz.':'Invalid profile name or provider.',
     'Bu klasör zaten kayıtlı.':'This folder is already registered.',
@@ -248,10 +257,14 @@ function go(key,id=0,account=0){
 }
 
 const supportsQuota = p => ['Codex','Claude','Gemini'].includes(p.provider)
+// A local model stays on this computer, so registered projects may grant it; the paid API stays out.
+const grantable = p => supportsQuota(p) || p.provider==='LMStudio'
+const apiTool = b => ({DeepSeek:'HTTPS API',LMStudio:tr('Yerel API','Local API')})[b]
 const fullTime = seconds => new Date(seconds*1000).toLocaleString(locale())
 let quotaBusy=false
 function quotaIssue(p){
   if(p.provider==='DeepSeek')return state.deepseek?.[p.id]?tr('DeepSeek · Ücretli API','DeepSeek · Paid API'):availability(p.provider)
+  if(p.provider==='LMStudio')return availability(p.provider)
   if(!supportsQuota(p))return tr('Bu sağlayıcının kota sorgusu henüz desteklenmiyor.','This provider does not yet support quota checks.')
   const q=p.quota
   if(q.error)return localizedError(q.error)+(q.observed?tr(' Son başarılı ölçüm ',' Last successful measurement ')+fullTime(q.observed)+'.':'')
@@ -397,7 +410,7 @@ function overview(){
   $('page').innerHTML=heading(title,actions)+`
     <div class="toolbar">
       <label class="search">${icon('search')}<input type="search" id="query" aria-label="${tr('Profil ara','Search profiles')}" placeholder="${tr('Profil ara…','Search profiles…')}"></label>
-      <select id="filter" aria-label="${tr('Sağlayıcı','Provider')}">${options([['',tr('Tüm sağlayıcılar','All providers')],...brands.map(b=>[b,b])],'')}</select>
+      <select id="filter" aria-label="${tr('Sağlayıcı','Provider')}">${options([['',tr('Tüm sağlayıcılar','All providers')],...brands.map(b=>[b,brandName(b)])],'')}</select>
       <button id="favorites" aria-pressed="false">☆ ${tr('Favoriler','Favorites')}</button>
       <span class="grow"></span><small id="total"></small>
       <button data-action="refresh-all">${tr('Kotaları yenile','Refresh quotas')}</button>
@@ -423,7 +436,7 @@ function rows(){
       found.map(p=>`<button class="item management" data-action="details" data-id="${p.id}">
         <b class="truncate">${p.fast?'⚡ ':''}${p.favorite?'★ ':''}${esc(p.name)}</b>${provider(p.provider)}
         <small>${esc(cfg.projects.find(q=>q.id===p.project)?.name||tr('Tüm projeler','All projects'))}</small>
-        <small>${p.automatic?tr('Otomatik','Automatic'):tr('Elle','Manual')}</small><small class="${state.tools[p.provider]?'accent':''}">${p.provider==='DeepSeek'?'HTTPS API':state.tools[p.provider]?tr('Bulundu','Found'):tr('Yok','Missing')}</small>${stamp(p)}
+        <small>${p.automatic?tr('Otomatik','Automatic'):tr('Elle','Manual')}</small><small class="${state.tools[p.provider]?'accent':''}">${apiOnly(p.provider)?apiTool(p.provider):state.tools[p.provider]?tr('Bulundu','Found'):tr('Yok','Missing')}</small>${stamp(p)}
       </button>`).join('')+(found.length?'':`<div class="panel">${tr('Eşleşen profil yok.','No matching profiles.')}</div>`)
     $('rows').insertAdjacentHTML('beforeend',`<div class="legend">${quotaLegend()}</div>`)
     quotaWarnings()
@@ -452,6 +465,7 @@ const capes=[
 
 function availability(brand){
   if(brand==='DeepSeek') return tr('Profili kaydet, ardından API anahtarını bağla. Ücretsiz DeepSeek sohbeti bu API’ye dahil değil.','Save the profile, then connect an API key. Free DeepSeek chat does not include this API.')
+  if(brand==='LMStudio') return tr('LM Studio’da sunucuyu başlat ve bir model yükle. Accora yalnızca bu bilgisayardaki 127.0.0.1:1234 adresine bağlanır.','Start the LM Studio server and load a model. Accora connects only to 127.0.0.1:1234 on this computer.')
   if(!state.tools[brand]){
     const tool={Codex:'Codex CLI (codex.exe)',Claude:'Claude Code CLI (claude.exe)',Gemini:'Antigravity CLI (agy.exe)'}[brand]
     const note=brand==='Claude'?tr(' Claude Desktop tek başına yeterli değil.',' Claude Desktop alone is insufficient.'):''
@@ -508,7 +522,7 @@ function profileForm(p={}){
       // DeepSeek reads nothing unless the user turns it on: listed files go to a paid API.
       for(const k of rights)$('access-'+k).checked=k==='read'&&value!=='DeepSeek'
     }
-    $('access-terminal').closest('.field').hidden=value==='DeepSeek'
+    $('access-terminal').closest('.field').hidden=apiOnly(value)
     syncAccess()
     brand=value
     $('speed').hidden=!['Codex','Claude'].includes(brand)
@@ -516,9 +530,9 @@ function profileForm(p={}){
       tr('Desteklenen modellerde abonelik kotası daha hızlı tükenir. Otomatik atamalara da uygulanır.','Uses subscription quota faster on supported models, including automatic assignments.')
     document.querySelectorAll('.choice').forEach(b=>b.classList.toggle('active',b.dataset.provider===brand))
     $('login').disabled=!state.tools[brand]
-    $('login').hidden=brand==='DeepSeek'
+    $('login').hidden=apiOnly(brand)
     $('save-profile').textContent=brand==='DeepSeek'?tr('Kaydet ve API’ye bağlan','Save and set up API'):tr('Kaydet','Save')
-    explain($('login'),availability(brand),brand!=='DeepSeek'&&$('login').disabled)
+    explain($('login'),availability(brand),!apiOnly(brand)&&$('login').disabled)
     $('auto').disabled=!supportsQuota({provider:brand})
     explain($('auto'),$('auto').disabled?tr('Bu sağlayıcı için kota sorgusu henüz desteklenmiyor.','Quota checks are unavailable for this provider.'):
       brand==='Gemini'?tr('İki kota da güncelse bu profil otomatik seçimde değerlendirilebilir. Eksik kotada hesap elle seçilebilir.','This profile can be selected automatically when both quotas are current. You can still select it manually.'):'',false)
@@ -534,7 +548,7 @@ function profileForm(p={}){
   for(const key of ['save-profile','login']){
     $(key).onclick=()=>guard($(key),async()=>{
       const data={...p,name:$('name').value.trim(),provider:brand,project:+$('scope').value,
-        access:Object.fromEntries(rights.map(k=>[k,!(brand==='DeepSeek'&&k==='terminal')&&$('access-'+k).checked])),
+        access:Object.fromEntries(rights.map(k=>[k,!(apiOnly(brand)&&k==='terminal')&&$('access-'+k).checked])),
         favorite:$('star').checked,automatic:!$('auto').disabled&&$('auto').checked,fast:!$('speed').hidden&&$('fast').checked}
       await save(c=>{
         if(editing) c.profiles[c.profiles.findIndex(a=>a.id===p.id)]=data
@@ -542,7 +556,7 @@ function profileForm(p={}){
       })
       const id=p.id || cfg.profiles.at(-1).id
       go('profiles')
-      if(brand==='DeepSeek')details(id)
+      if(apiOnly(brand))details(id)
       else if(key==='login') await queryQuota(id,true)
     })
   }
@@ -563,6 +577,7 @@ function deepPanel(p){
 }
 function quotaSummary(p){
   if(p.provider==='DeepSeek')return deepPanel(p)
+  if(p.provider==='LMStudio')return `<h3>${tr('LM Studio · Yerel API','LM Studio · Local API')}</h3><small>${availability(p.provider)}</small>`
   const seen=p.quota.observed, issue=quotaIssue(p)
   const moving=p.provider==='Codex' && p.quota.short?.used===0 && p.quota.short.reset>unix()
   return `<h3>${tr('Kota kullanımı','Quota usage')}</h3>${quotaLine(tr('5 saatlik','5 hours'),p.quota.short)}${quotaLine(tr('Haftalık','Weekly'),p.quota.weekly)}
@@ -580,9 +595,9 @@ function details(id){
     <div class="spread"><span>${tr('Önbellek okuma / yazma','Cache read / write')}</span><b>${tokens(n?.read)} / ${tokens(n?.write)}</b></div></div>
     ${projects.length?pick('target',tr('Bu profille çalış','Use this profile'),projects.map(q=>[q.id,q.name]),projects[0].id):''}
     <div class="actions"><button class="ghost danger" data-action="remove-profile" data-id="${id}">${tr('Kaldır','Remove')}</button>
-    <button data-action="login" ${p.provider==='DeepSeek'?'hidden':''} data-id="${id}" ${disabled(!state.tools[p.provider])}>${tr('Oturum aç','Sign in')}</button>
+    <button data-action="login" ${apiOnly(p.provider)?'hidden':''} data-id="${id}" ${disabled(!state.tools[p.provider])}>${tr('Oturum aç','Sign in')}</button>
     ${projects.length?`<button class="primary" data-action="use" data-id="${id}">${tr('Projeyi aç','Open project')}</button>`:`<button class="primary" data-action="folder">${tr('Proje ekle','Add project')}</button>`}</div>`)
-  if(p.provider!=='DeepSeek')explain(dialogs.querySelector('[data-action=login]'),availability(p.provider))
+  if(!apiOnly(p.provider))explain(dialogs.querySelector('[data-action=login]'),availability(p.provider))
   scheduleQuotaClock()
   const quota=dialogs.querySelector('[data-action=refresh]')
   if(quota?.disabled) explain(quota,availability(p.provider))
@@ -625,7 +640,7 @@ async function createProject(){
 function projectGrants(q){
   const scoped=q.grants!=null
   const key='grants-'+q.id
-  const rows=cfg.profiles.filter(p=>supportsQuota(p)&&permissions(p).read&&(!p.project||p.project===q.id)).map(p=>{
+  const rows=cfg.profiles.filter(p=>grantable(p)&&permissions(p).read&&(!p.project||p.project===q.id)).map(p=>{
     const a=permissions(p), g=scoped?q.grants[p.id]:a
     const modes=[['off',tr('Kapalı','Off')],['read',tr('Salt okunur','Read only')],['create',tr('Yeni dosya oluştur','Create files')]]
     if(a.edit)modes.push(['edit',tr('Mevcut dosyaları düzenle','Edit existing files')],['both',tr('Düzenle ve oluştur','Edit and create')])
@@ -674,7 +689,7 @@ function settings(){
         <p class="setting-note">${tr('Accora mesaj metinlerini veritabanına yazmaz. Günlük token sayaçları en fazla 7 günlük dönem için tutulur. Sağlayıcı araçları kendi geçmişlerini ve oturumlarını saklayabilir.','Accora does not store message text in its database. Daily token counts are kept for up to 7 days. Provider tools may retain history and sessions.')}</p>
         ${demo?'':demoButton()}</section>
       <section class="panel"><h2 class="row">${icon('gear')} ${tr('Yerel araçlar','Local tools')}</h2>
-        ${[...brands,'Git'].map(b=>`<div class="spread">${b==='Git'?'Git':provider(b)}<small>${state.tools[b]?tr('Bulundu','Found'):b==='DeepSeek'?'HTTPS API':tr('Bulunamadı','Not found')}</small></div>`).join('')}
+        ${[...brands,'Git'].map(b=>`<div class="spread">${b==='Git'?'Git':provider(b)}<small>${state.tools[b]?tr('Bulundu','Found'):apiOnly(b)?apiTool(b):tr('Bulunamadı','Not found')}</small></div>`).join('')}
         <small>${tr('Accora eksik araçları otomatik kurmaz. Araç bulunması, oturumun açık olduğu anlamına gelmez.','Accora never installs missing tools automatically. A detected tool may still require sign-in.')}</small></section>
     </div>`
   for(const p of cfg.projects){
@@ -696,7 +711,7 @@ function roleForm(i){
   const q=project()
   const role=q.roles[i]||{name:'',profile:0,provider:'Codex'}
   modal(i<0?tr('Rol ekle','Add role'):tr('Rolü düzenle','Edit role'),`${input('name',tr('Rol adı','Role name'),role.name,tr('Yönetici, Geliştirici, Tasarımcı…','Manager, Developer, Designer…'))}
-    ${pick('brand',tr('Sağlayıcı','Provider'),[...brands.map(b=>[b,b]),['Desktop',tr('Claude Desktop · Harici yönetici','Claude Desktop · External manager')]],role.provider)}
+    ${pick('brand',tr('Sağlayıcı','Provider'),[...brands.filter(b=>b!=='LMStudio').map(b=>[b,b]),['Desktop',tr('Claude Desktop · Harici yönetici','Claude Desktop · External manager')]],role.provider)}
     <div class="stack" id="assignment">
       ${pick('account',tr('Hesap','Account'),[],0)}
       ${input('model',tr('Model kimliği (isteğe bağlı)','Model ID (optional)'),role.model,tr('Sağlayıcı varsayılanı','Provider default'))}
@@ -722,7 +737,7 @@ function context(){
   const chosen=role?role.model:model
   const manager=!role && p && supportsQuota(p) && managerId ? allowed(pid).find(a=>a.id===managerId && a.id!==id && a.provider==='Claude') : null
   const scope=manager && p.provider!=='Codex' && review!=='text'?review:''
-  const quick=p?.provider==='DeepSeek'||(!permissions(p).read||(manager?review==='text':quickMode)) && ['Claude','Gemini'].includes(p?.provider)
+  const quick=apiOnly(p?.provider)||(!permissions(p).read||(manager?review==='text':quickMode)) && ['Claude','Gemini'].includes(p?.provider)
   const focus=!quick && (!manager||scope==='manual') && ['Claude','Gemini'].includes(p?.provider) ? ($('code-focus')?.value||'').split(/\r?\n/).map(s=>s.trim()).filter(Boolean) : []
   const key=JSON.stringify([pid,role?.name,p?.id,chosen,quick,manager?.id,scope,focus])
   return {q,role,p,key,chosen,quick,manager,focus,scope}
@@ -894,13 +909,13 @@ function workspace(){
     const header=`<div class="termbar"><div class="row wrap"><span class="accent">${icon('term')}</span>
       ${role?`<strong>${esc(role.name)}</strong><small>${esc(p?.name||role.provider)}${chosen?' · '+esc(chosen):''}</small><button class="compact" data-action="direct">${tr('Hesap seç','Select account')}</button>`:
         `<select aria-label="${tr('Profil','Profile')}" id="direct">${options([[0,tr('Hesap seç','Select account')],...choices(allowed(pid))],selected)}</select>
-        <input aria-label="Model" id="direct-model" value="${esc(model)}" placeholder="${p?.provider==='DeepSeek'?'deepseek-flash':tr('Varsayılan model','Default model')}" maxlength="60">`}
+        <input aria-label="Model" id="direct-model" value="${esc(model)}" placeholder="${p?.provider==='DeepSeek'?'deepseek-flash':p?.provider==='LMStudio'?tr('Yüklü model','Loaded model'):tr('Varsayılan model','Default model')}" maxlength="60">`}
       ${managers.length && supportsQuota(p)?`<select id="manager" aria-label="${tr('Hafif yönetici','Lightweight manager')}" title="${tr('Claude görevi bir kez yönlendirir. İki profil de token kullanır.','Claude routes the task once. Both profiles use tokens.')}">
         <option value="0">${tr('Yönetici yok','No manager')}</option><optgroup label="${tr('Hafif yönetici','Lightweight manager')}">${options(managers.map(a=>[a.id,tr('Yönetici · ','Manager · ')+a.name]),managerId)}</optgroup></select>`:''}
       </div><div class="actions">${role?`<button class="compact" data-action="role-form" data-id="${roleIndex}">${tr('Rolü düzenle','Edit role')}</button>`:''}
       ${p&&permissions(p).terminal&&state.tools[p.provider]?`<button class="compact" data-action="terminal">${tr('Ayrı terminal','Separate terminal')}</button>`:''}</div></div>`
-    const deep=p?.provider==='DeepSeek'
-    const ready=deep?!role&&!!state.deepseek?.[p.id]:p&&(permissions(p).read||p.provider!=='Codex')&&state.tools[p.provider]&&supportsQuota(p)
+    const deep=p?.provider==='DeepSeek', local=p?.provider==='LMStudio'
+    const ready=deep?!role&&!!state.deepseek?.[p.id]:local?!role:p&&(permissions(p).read||p.provider!=='Codex')&&state.tools[p.provider]&&supportsQuota(p)
     let content
     if(ready){
       content=`<div class="log" id="log" role="log"></div>
@@ -908,6 +923,7 @@ function workspace(){
           <textarea rows="1" id="prompt" aria-label="${tr('Mesaj','Message')}" placeholder="${esc(p.name)}${tr(' profiline yaz…',' · Write a message…')}"></textarea>
           <button class="icon primary" aria-label="${tr('Gönder','Send')}" data-action="send">${icon('send')}</button></div>
           ${deep?`<small class="q-old">${tr('DeepSeek · Ücretli API','DeepSeek · Paid API')} · ${tr('Yalnızca bu mesaj gönderilir. Dosya ve geçmiş eklenmez. Yanıt en fazla 1.024 token. API kullanımı ücretlidir.','Only this message is sent. No files or history. Replies are capped at 1,024 tokens. API charges apply.')}</small>`:''}
+          ${local?`<small class="q-old">${tr('LM Studio · Yerel API','LM Studio · Local API')} · ${tr('Yalnızca bu mesaj gönderilir. Dosya ve geçmiş eklenmez. Yanıt bu bilgisayarda üretilir.','Only this message is sent. No files or history. The reply is generated on this computer.')}</small>`:''}
           <div class="spread wrap"><small id="stats"></small><div class="actions">
             ${!role && canWrite(p,q)?`<button class="compact" data-action="write-task">${tr('Dosyalara uygula','Apply to files')}</button>`:''}
             ${['Claude','Gemini'].includes(p.provider)?`<button class="compact" data-action="quick">${tr('Hızlı soru','Quick question')}</button>`:''}
@@ -1004,9 +1020,9 @@ async function poll(){
 }
 async function send(confirmed=false,edit=false,files=[]){
   const {p,key,role,chosen,manager,focus,scope}=context(), prompt=$('prompt').value.trim()
-  const deep=p?.provider==='DeepSeek'
-  // DeepSeek questions are always isolated; its file edits are not.
-  const quick=context().quick&&!(deep&&edit)
+  const deep=p?.provider==='DeepSeek', listed=apiOnly(p?.provider)
+  // API questions are always isolated; their file edits are not.
+  const quick=context().quick&&!(listed&&edit)
   if(!p||!prompt||chats.get(key)?.busy)return
   if(scope==='manual' && !focus.length)throw Error(tr('Manuel inceleme için kod seçin.','Select code for a manual review.'))
   if(!$('budget').reportValidity())return
@@ -1020,8 +1036,9 @@ async function send(confirmed=false,edit=false,files=[]){
       modal(tr('Dosyalara uygula','Apply to files'),`<p>${esc(project().name)} · ${esc(p.name)}</p><p>${ops.join(' · ')}</p>
         <small>${tr('Tek görev. Sohbet geçmişi gönderilmez.','One task. Chat history is excluded.')}</small>
         ${deep?`<small>${tr('DeepSeek · Ücretli API','DeepSeek · Paid API')} · ${tr('Listelenen dosyaların tam metni API’ye gönderilir. API kullanımı ücretlidir.','The full text of the listed files is sent to the API. API charges apply.')}</small>`:''}
-        <label class="stack">${deep?tr('Gönderilecek ve yazılabilecek dosyalar · satır başına bir yol','Files to send and write · one path per line'):tr('Yazılabilecek dosyalar · satır başına bir yol. Boşsa proje kapsamı geçerli.','Writable files · one path per line. Leave empty for project scope.')}
-          <textarea id="write-files" rows="2" spellcheck="false" placeholder="src/main.ts" ${deep?'required':''}></textarea></label>
+        ${listed&&!deep?`<small>${tr('LM Studio · Yerel API','LM Studio · Local API')} · ${tr('Listelenen dosyaların tam metni yalnızca bu bilgisayardaki LM Studio’ya gönderilir.','The full text of the listed files goes only to LM Studio on this computer.')}</small>`:''}
+        <label class="stack">${listed?tr('Gönderilecek ve yazılabilecek dosyalar · satır başına bir yol','Files to send and write · one path per line'):tr('Yazılabilecek dosyalar · satır başına bir yol. Boşsa proje kapsamı geçerli.','Writable files · one path per line. Leave empty for project scope.')}
+          <textarea id="write-files" rows="2" spellcheck="false" placeholder="src/main.ts" ${listed?'required':''}></textarea></label>
         <button class="primary" id="approve-write">${deep?tr('Ücretli isteği gönder','Send paid request'):tr('Dosyalara uygula','Apply to files')}</button>`)
       $('approve-write').onclick=()=>{
         if(!$('write-files').reportValidity())return

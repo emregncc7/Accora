@@ -54,27 +54,32 @@ fn config(token:&str,body:Option<&Value>)->Result<String>{
     if !(12..=256).contains(&token.len()) || !token.bytes().all(|b|b.is_ascii_alphanumeric()||matches!(b,b'-'|b'_')){
         return Err(MISSING.into())
     }
-    let mut input=format!("header = \"Authorization: Bearer {token}\"\n");
-    if let Some(v)=body{
-        // Quote the entire serialized JSON as one curl config value.
-        let quoted=serde_json::to_string(&v.to_string()).map_err(err)?;
-        input.push_str(&format!("header = \"Content-Type: application/json\"\ndata-binary = {quoted}\n"));
-    }
-    Ok(input)
+    Ok(format!("header = \"Authorization: Bearer {token}\"\n")+&json_body(body)?)
 }
 
-fn request(token:&str,body:Option<&Value>,mut check:impl FnMut()->Result<()>)->Result<Value>{
+/// Quote the entire serialized JSON as one curl config value.
+pub(crate) fn json_body(body:Option<&Value>)->Result<String>{
+    let Some(v)=body else{return Ok(String::new())};
+    let quoted=serde_json::to_string(&v.to_string()).map_err(err)?;
+    Ok(format!("header = \"Content-Type: application/json\"\ndata-binary = {quoted}\n"))
+}
+
+fn request(token:&str,body:Option<&Value>,check:impl FnMut()->Result<()>)->Result<Value>{
     let input=config(token,body)?;
     let url=if body.is_some(){"https://api.deepseek.com/chat/completions"}else{"https://api.deepseek.com/user/balance"};
-    // Fixed destination, no redirects, retries, user curl configuration or key in argv.
+    curl(input,"=https",url,if body.is_some(){"120"}else{"20"},FAILED,check)
+}
+
+/// Fixed destination, no redirects, retries, user curl configuration or secrets in argv.
+pub(crate) fn curl(input:String,proto:&str,url:&str,max_time:&str,failed:&'static str,mut check:impl FnMut()->Result<()>)->Result<Value>{
     let mut cmd=Command::new(system("curl.exe"));
-    cmd.env_clear().env("SystemRoot",system("").parent().ok_or(FAILED)?)
-        .args(["-q","--silent","--fail","--proto","=https","--connect-timeout","10","--max-time",
-            if body.is_some(){"120"}else{"20"},"--max-filesize","1048576","--config","-",url])
+    cmd.env_clear().env("SystemRoot",system("").parent().ok_or(failed)?)
+        .args(["-q","--silent","--fail","--proto",proto,"--connect-timeout","10","--max-time",
+            max_time,"--max-filesize","1048576","--config","-",url])
         .creation_flags(HIDDEN).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
     let (_job,mut child)=crate::process::spawn(&mut cmd).map_err(|_|"Windows curl.exe bulunamadı veya başlatılamadı.")?;
-    let mut stdin=child.stdin.take().ok_or(FAILED)?;
-    let out=child.stdout.take().ok_or(FAILED)?;
+    let mut stdin=child.stdin.take().ok_or(failed)?;
+    let out=child.stdout.take().ok_or(failed)?;
     let (tx,rx)=mpsc::channel();
     thread::spawn(move||{
         let reply=stdin.write_all(input.as_bytes());
@@ -86,7 +91,7 @@ fn request(token:&str,body:Option<&Value>,mut check:impl FnMut()->Result<()>)->R
         match rx.recv_timeout(Duration::from_millis(400)){
             Ok(Some(v)) if child.wait().is_ok_and(|s|s.success())=>return Ok(v),
             Err(mpsc::RecvTimeoutError::Timeout)=>check()?,
-            _=>return Err(FAILED.into())
+            _=>return Err(failed.into())
         }
     }
 }

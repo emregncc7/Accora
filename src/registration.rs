@@ -54,7 +54,7 @@ fn candidate(cfg:&Config,root:&Path,path:&str,o:&Options)->Result<Project>{
     }
     let mut grants=BTreeMap::new();
     for p in &cfg.profiles {
-        if p.project!=0 || !p.access.read || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"){continue}
+        if p.project!=0 || !p.access.read || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"LMStudio"){continue}
         if o.names.is_empty() || o.names.iter().any(|n|same(n,&p.name)){
             grants.insert(p.id,Grant{edit:(o.edit || cfg.open_new) && p.access.edit,create:o.create || cfg.open_new});
         }
