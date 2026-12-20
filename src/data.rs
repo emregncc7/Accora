@@ -193,6 +193,14 @@ impl Config {
         Ok(())
     }
 
+    // Quota readings are not settings: save() keeps the stored quotas, so they keep the revision
+    // and an open settings page can still be saved while workers refresh their limits.
+    pub fn write_quotas(&self, db: &Connection) -> Result<()> {
+        db.execute("INSERT OR REPLACE INTO config VALUES (1, ?1)",
+            [serde_json::to_string(&self).map_err(err)?]).map_err(err)?;
+        Ok(())
+    }
+
     pub fn project(&self, id: u64) -> Result<&Project> {
         self.projects.iter().find(|p| p.id == id).ok_or_else(|| "Proje bulunamadı.".into())
     }

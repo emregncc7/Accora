@@ -1067,3 +1067,20 @@ fn desktop_smoke() {
     });
     assert_eq!(app.run_return(|_,_| {}), 0);
 }
+
+#[test]
+fn quota_refresh_does_not_block_an_open_settings_page() {
+    let mut db = database(std::path::Path::new(":memory:")).unwrap();
+    let mut cfg = Config::default();
+    cfg.profiles.push(Profile { id: 1, name: "a".into(), provider: "Codex".into(), ..Default::default() });
+    cfg.next = 2;
+    cfg.write(&db).unwrap();
+    let page = Config::read(&db).unwrap();
+    let quota = Quota { weekly: Some(Limit { used: 40.0, reset: 9 }), ..Default::default() };
+    jobs::update_quota(&mut db, 1, Ok(quota), false).unwrap();
+    let mut edited = page.clone();
+    edited.parallel = 6;
+    let saved = edited.save(&mut db).unwrap();
+    assert_eq!(saved.parallel, 6);
+    assert_eq!(saved.profiles[0].quota.weekly.as_ref().unwrap().used, 40.0);
+}

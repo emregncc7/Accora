@@ -43,7 +43,7 @@ pub fn update_quota(db:&mut Connection,id:u64,result:Result<Quota>,login:bool)->
     }
     p.quota.checked=now();
     let saved=p.quota.clone();
-    cfg.write(&tx)?;
+    cfg.write_quotas(&tx)?;
     tx.commit().map_err(err)?;
     Ok(saved)
 }
@@ -403,7 +403,7 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
                 a.quota=quota.clone();
                 a.quota.checked=checked;
             }
-            latest.write(&tx)?;
+            latest.write_quotas(&tx)?;
         }
     }
     // Serialize the final permission check, cancellation and write across CLI and desktop.
