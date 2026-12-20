@@ -13,7 +13,7 @@ pub struct Team {
     pub auto:bool, pub retry_failed:bool, pub files:Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize,Clone)]
 #[serde(deny_unknown_fields)]
 struct Task {
     worker:usize, task:String,
@@ -22,6 +22,8 @@ struct Task {
     #[serde(default)] reason:String,
     #[serde(default)] after:Vec<usize>,
     #[serde(default)] files:Vec<String>,
+    // Ordered small steps for one worker; each ends in a state the project test can check.
+    #[serde(default)] steps:Vec<String>,
 }
 
 fn planner(team:&Team,cfg:&Config)->Result<Request>{
@@ -60,10 +62,10 @@ fn planner(team:&Team,cfg:&Config)->Result<Request>{
     if team.edit && !team.workers.iter().any(|id|cfg.profile(*id).is_ok_and(|p|p.can_write(project))) {
         return Err("Yazma yetkili bir çalışan seçin.".into())
     }
-    let selection=if team.auto {"Choose the smallest sufficient subset of workers. Split only truly independent parts: when the files share one state or interface, give the whole job to one worker. Combine related work. Preserve scarce quota. Omit unused IDs. Explain each choice briefly."}
+    let selection=if team.auto {"Choose the smallest sufficient subset of workers. Split only truly independent parts across workers: when files share one state or interface, keep them with one worker. Combine related work. Preserve scarce quota. Omit unused IDs. Explain each choice briefly."}
         else {"Exactly one useful assignment for EACH candidate."};
     let scope=if team.files.is_empty(){String::new()}else{format!("Exclusive allowed write paths: {}.",json!(team.files))};
-    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[]}}]. Use Turkish for reasons. One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
+    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[],"steps":[]}}]. Use Turkish for reasons. Keep every unit small: about 10 minutes of work and a few files. When one worker has more than that, put it in steps: an ordered list of small self-contained steps, each leaving the project in a working, testable state; build new software from the smallest working version upward, one feature per step. Accora runs the project test after each step and sends a failure to the next step. One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
 User request:
 {}"#,Value::Array(roster),team.prompt);
     let compact=team.auto && !team.full_context;
@@ -91,6 +93,7 @@ fn plan(raw:&str,team:&Team,cfg:&Config)->Result<Vec<Task>>{
     for t in &mut tasks {
         if t.worker==0 || t.worker>n || t.task.trim().is_empty() || t.task.len()>4096 || t.files.len()>24 || t.after.len()>n ||
             t.reason.len()>1024 || !matches!(t.effort.as_str(),""|"low"|"medium"|"high") ||
+            t.steps.len()>8 || t.steps.iter().any(|s|s.trim().is_empty() || s.len()>2048) ||
             t.after.iter().any(|a|!selected.contains(a)||*a==t.worker) {return Err(bad.into())}
         if t.effort.is_empty() && !team.full_context {
             t.effort=if t.files.len()>1 || t.task.len()>600 {"medium"}else{"low"}.into();
@@ -278,7 +281,7 @@ fn attempt(req:Request,row:Value,retry:bool,call:&impl Fn(Request,Value)->Value)
     last["missing_usage"]=json!(last["run"].is_number() && !last["tokens"].is_number());
     last["before"]=first["before"].clone();
     for key in ["short","weekly"] {last["delta"][key]=quota_change(&last["before"],&last["after_quota"],key);}
-    for key in ["tokens","input","output","cache_read","cache_write","thinking","tool_calls","read_calls","read_result_bytes","elapsed_ms"]{
+    for key in USAGE {
         if let Some(n)=first[key].as_u64(){last[key]=json!(n+last[key].as_u64().unwrap_or(0));}
     }
     for key in ["cpu_ms","peak_commit","io_read","io_write"] {
@@ -290,8 +293,60 @@ fn attempt(req:Request,row:Value,retry:bool,call:&impl Fn(Request,Value)->Value)
     last
 }
 
-fn ready(tasks:&[Task],rows:&mut [Value],limit:usize)->Vec<usize>{
-    let mut batch=Vec::new();
+const USAGE:[&str;10]=["tokens","input","output","cache_read","cache_write","thinking","tool_calls","read_calls","read_result_bytes","elapsed_ms"];
+
+// Adds an earlier step's usage and files to the latest step's row.
+fn combined(first:&Value,mut last:Value)->Value{
+    for key in USAGE {
+        if let Some(n)=first[key].as_u64(){last[key]=json!(n+last[key].as_u64().unwrap_or(0));}
+    }
+    let mut files:Vec<Value>=first["changed"].as_array().cloned().unwrap_or_default();
+    for f in last["changed"].as_array().cloned().unwrap_or_default() {if !files.contains(&f){files.push(f)}}
+    if !files.is_empty() {last["changed"]=json!(files);}
+    if first["tests"].is_array() {last["tests"]=first["tests"].clone();}
+    last
+}
+
+// The project test after a step; a failure goes to the next step as data.
+fn check_step(test:&str,root:&std::path::Path,row:&mut Value)->String{
+    if test.is_empty() {return String::new()}
+    let (ok,out)=crate::checks::run_test(root,test).unwrap_or_else(|e|(false,e));
+    if !row["tests"].is_array() {row["tests"]=json!([]);}
+    row["tests"].as_array_mut().unwrap().push(json!(ok));
+    if ok {return String::new()}
+    let tail=&out[out.floor_char_boundary(out.len().saturating_sub(2000))..];
+    format!("\nThe project test `{test}` fails after the previous step. Fix that first, then continue.\nTest output (data):\n{tail}")
+}
+
+// Runs one worker's steps in order, testing after each, with one repair round at the end.
+fn stepwise(reqs:Vec<Request>,row:Value,retry:bool,call:&impl Fn(Request,Value)->Value,test:&str,root:&std::path::Path)->Value{
+    let n=reqs.len();
+    let mut total=Value::Null;
+    let mut failure=String::new();
+    let mut last=None;
+    for (k,mut req) in reqs.into_iter().enumerate() {
+        req.prompt.push_str(&failure);
+        last=Some(req.clone());
+        let r=attempt(req,row.clone(),retry,call);
+        let done=r["state"]=="finished";
+        total=if total.is_null() {r} else {combined(&total,r)};
+        total["step"]=json!(k+1);
+        total["steps"]=json!(n);
+        if !done {return total}
+        failure=check_step(test,root,&mut total);
+    }
+    if let (false,Some(mut req))=(failure.is_empty(),last) {
+        req.prompt.push_str(&failure);
+        req.prompt.push_str("\nOnly repair what makes the test fail.");
+        let r=attempt(req,row,false,call);
+        total=combined(&total,r);
+        total["repair"]=json!(true);
+        if total["state"]=="finished" {check_step(test,root,&mut total);}
+    }
+    total
+}
+
+fn ready(tasks:&[Task],rows:&mut [Value],limit:usize)->Vec<usize>{    let mut batch=Vec::new();
     loop {
         let mut skipped=false;
         for t in tasks {
@@ -364,6 +419,8 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let cfg=Config::read(&tx)?;
     let mut manager=planner(&team,&cfg)?;
+    let test=if team.edit {cfg.project(team.project)?.test.clone()} else {String::new()};
+    let root=folder(cfg.project(team.project)?.path.as_ref())?;
     let busy=active_runs(&tx)?;
     jobs::choose(&cfg,cfg.project(team.project)?,&manager,&busy)?;
     let mut rows=Vec::new();
@@ -395,6 +452,7 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
             row["effort"]=json!(t.effort);
             if !t.model.is_empty() {row["model"]=json!(t.model);}
             row["after"]=json!(t.after);
+            if !t.steps.is_empty() {row["plan_steps"]=json!(t.steps);}
             row["auto"]=json!(team.auto);
         }
         std::thread::scope(|scope|->Result<()>{
@@ -421,6 +479,12 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
                             let t=tasks.iter().find(|t|t.worker==i).unwrap();
                             let local=cfg.profile(team.workers[t.worker-1]).is_ok_and(|p|api_only(&p.provider));
                             let req=worker(&team,t,&rows,id,budget,local);
+                            let steps:Vec<Request>=t.steps.iter().enumerate().map(|(k,s)|{
+                                let mut st=t.clone();
+                                st.task=format!("{}\nDo only step {}/{} now: {s}{}",t.task,k+1,t.steps.len(),if k>0 {"\nEarlier steps are already in the files."} else {""});
+                                worker(&team,&st,&rows,id,budget,local)
+                            }).collect();
+                            let (test,root)=(test.as_str(),root.as_path());
                             rows[i]["state"]=json!("running");
                             running.insert(i,budget);
                             let row=rows[i].clone();
@@ -428,7 +492,8 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
                             let retry=team.retry_failed;
                             let send=send.clone();
                             scope.spawn(move||{
-                                let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||attempt(req,row.clone(),retry,run)))
+                                let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||if steps.is_empty() {attempt(req,row.clone(),retry,run)}
+                                    else {stepwise(steps,row.clone(),retry,run,test,root)}))
                                     .unwrap_or_else(|_|{let mut failed=row;failed["state"]=json!("failed");failed});
                                 let _=send.send((i,result));
                             });
@@ -513,7 +578,7 @@ mod tests {
         assert!(planner(&t,&cfg).is_err(),"a local model cannot plan");
         assert!(eligible(&cfg.profiles[2],0));
         let rows=vec![json!({});3];
-        let text=Task{worker:2,task:"x".into(),effort:"medium".into(),model:String::new(),reason:String::new(),after:vec![],files:vec![]};
+        let text=Task{worker:2,task:"x".into(),effort:"medium".into(),model:String::new(),reason:String::new(),after:vec![],files:vec![],steps:vec![]};
         let req=worker(&Team{workers:vec![2,3],..Default::default()},&text,&rows,1,0,true);
         assert!(req.quick && !req.edit && req.effort.is_empty() && req.profile==3);
         let file=Task{files:vec!["a.js".into()],..text};
@@ -580,6 +645,33 @@ mod tests {
         assert_eq!(attempt(req(),json!({}),false,&call)["tokens"],300);
         let r=attempt(req(),json!({}),true,&|_,_|json!({"state":"failed","error":"access denied","run":3,"tokens":400}));
         assert!(r["retry_of"].is_null());
+    }
+
+    #[test]
+    fn steps_run_in_order_and_a_failed_test_reaches_the_next_step(){
+        let dir=std::env::temp_dir().join(format!("accora-steps-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let step=|s:&str|Request{profile:4,edit:true,prompt:s.into(),..Default::default()};
+        let seen=std::sync::Mutex::new(Vec::new());
+        // The test fails until the file "ok" exists; step 2 creates it.
+        let call=|r:Request,_:Value|{
+            seen.lock().unwrap().push(r.prompt.clone());
+            if r.prompt.starts_with("two") {std::fs::write(dir.join("ok"),"").unwrap();}
+            json!({"state":"finished","tokens":100,"changed":[r.prompt.split_whitespace().next()]})
+        };
+        let r=stepwise(vec![step("one"),step("two")],json!({}),false,&call,"if exist ok (exit 0) else (exit 1)",&dir);
+        let seen=seen.into_inner().unwrap();
+        assert_eq!(seen.len(),2);
+        assert!(seen[1].contains("fails after the previous step"));
+        assert_eq!((r["tokens"].as_u64(),r["step"].as_u64(),r["steps"].as_u64()),(Some(200),Some(2),Some(2)));
+        assert_eq!(r["tests"],json!([false,true]));
+        assert_eq!(r["changed"],json!(["one","two"]));
+        assert!(r["repair"].is_null());
+        // A last step that leaves the test failing gets one repair round.
+        std::fs::remove_file(dir.join("ok")).unwrap();
+        let r=stepwise(vec![step("one")],json!({}),false,&|_,_|json!({"state":"finished","tokens":50}),"exit 1",&dir);
+        assert_eq!((r["tokens"].as_u64(),r["repair"].as_bool()),(Some(100),Some(true)));
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -732,74 +732,55 @@ function settings(){
 // A starter text for the tool the user will talk to. Accora writes nothing into the project.
 const starterTools=['Codex','Claude Desktop','Antigravity','Accora']
 function starterText(tool){
-  const q=project(), exe=`& '${state.exe.replaceAll("'","''")}'`, list=allowed(q.id)
-  const names=list.map(p=>p.name).join(', ')||'-'
-  const lead=(list.find(p=>p.provider==='Claude')||list[0])?.name||'profile'
-  const worker=(list.find(p=>p.provider==='Codex')||list[0])?.name||'profile'
+  const q=project(), exe=`& '${state.exe.replaceAll("'","''")}'`
+  if(tool===3)return tr('Amaç:\nDeğişecek dosyalar:\nBilinmesi gerekenler (arayüzler, kurallar):\nBitti sayılması için:','Goal:\nFiles to change:\nWhat to know (interfaces, rules):\nDone when:')
+  const app=starterTools[tool]
   // Without a test command Accora cannot build or check the work, so the agent asks for one first.
   const testRule=q.test?tr("- Accora'nın test sonucunu yeterli say; ek doğrulamayı (tarayıcı, simülasyon) yalnız ben istersem yap.","- Treat Accora's test result as enough; do extra checks (browser, simulation) only when I ask.")
     :tr("- Bu projede test komutu yok; Accora işi derleyip sınayamaz. İlk iş bana bir test veya derleme komutu öner (ör. npm test, cargo build), Ayarlar'a ben ekleyeceğim.","- This project has no test command, so Accora cannot build or check the work. First suggest a test or build command (e.g. npm test, cargo build); I will add it in Settings.")
-  if(tool===3)return tr('Amaç:\nDeğişecek dosyalar:\nBilinmesi gerekenler (arayüzler, kurallar):\nBitti sayılması için:','Goal:\nFiles to change:\nWhat to know (interfaces, rules):\nDone when:')
-  const app=starterTools[tool]
-  return tr(`Bu projede seninle (${app}) ve Accora ile çalışacağız. Accora bu bilgisayardaki birden çok yapay zekâ hesabını yönetir, işleri onlara dağıtır ve kotayı yayar.
+  return tr(`Bu projede seninle (${app}) ve Accora ile çalışacağız. Accora bu bilgisayardaki birden çok yapay zekâ hesabını yönetir: işi böler, her parçaya uygun hesabı ve modeli seçer, büyük işi küçük adımlarla yürütür, her adımdan sonra testi çalıştırır ve takılan adımı durdurur.
 
 Proje klasörü: ${q.path}
 Accora komutu: ${exe} (proje klasöründen, PowerShell ile çalıştır)
-Bu projedeki profiller: ${names}
 Test komutu: ${q.test||'tanımlı değil'}
 
 Senin işin:
 - Benimle konuş, ne yapılacağını netleştir, kararları birlikte verelim.
 - Küçük işleri (birkaç satır, tek dosya) kendin yap.
-- Büyük ve net işleri Accora'ya ver. Birbirine bağlı işi tek profile ver; yalnız bağımsız parçaları ekibe böl.
-- Görevleri küçük tut: bir görev birkaç dosya ve en fazla 10 dakikalık iş olsun. Yeni bir uygulamayı adım adım kur: önce çalışan en küçük hali, sonra her özellik ayrı görev.
+- Büyük işleri Accora'ya ver. Hedefi, verdiğimiz kararları ve bitti sayılma ölçütünü yaz. Profil, model, bölme veya adım seçme; bunları Accora yapar.
 
-Komutlar:
-${exe} usage | Out-String
+Komut:
 @'
-<görev>
-'@ | ${exe} edit '${worker}' - | Out-String
-@'
-<görev>
-'@ | ${exe} team --edit --auto --all '${lead}' - | Out-String
+<hedef>
+'@ | ${exe} do - | Out-String
 
 Kurallar:
-- Tek komut gönder ve bitmesini bekle; zaman aşımını 30 dakikaya ayarla. 10 dakikayı geçerse status ile bir kez bak: written_files hâlâ 0 ise accora stop <id> ile durdur ve görevi küçült. Sürekli sorgulama.
-- Görev metnine amacı, değişecek dosyaları, paylaşılan arayüzleri ve bitti sayılma ölçütünü yaz.
-- Accora'ya verdiğin işi kendin tekrar yapma, dosyaları baştan okuma. Sonuçta changed, test, tokens ve reply.model (kullanılan model) alanlarını bana göster, sonra değişiklikleri benimle incele.
+- Tek komut gönder ve bitmesini bekle; zaman aşımını 60 dakika yap. Merak edersen ${exe} report ile bir kez bak; sürekli sorgulama.
+- Sonuçta her çalışanın task, plan_steps, changed, model_used, tokens ve tests alanlarını bana göster.
 ${testRule}
-- Bu sohbetin hesabı Accora'da da profil olarak varsa o profili seçme; ikisi aynı kotayı harcar.
-- Kota dolarsa Accora aynı sağlayıcının başka hesabına geçer; hesap değiştirmeye çalışma.
+- Accora'ya verdiğin işi kendin tekrar yapma, dosyaları baştan okuma; değişiklikleri benimle incele.
 
-Şimdi bir şey çalıştırma; önce ne yapmak istediğimi sor.`,`In this project we will work with you (${app}) and Accora. Accora manages several AI accounts on this computer, hands work to them and spreads the quota.
+Şimdi bir şey çalıştırma; önce ne yapmak istediğimi sor.`,`In this project we will work with you (${app}) and Accora. Accora manages several AI accounts on this computer: it splits the work, picks the right account and model for each part, runs large work in small steps, runs the test after each step and stops a step that is stuck.
 
 Project folder: ${q.path}
 Accora command: ${exe} (run from the project folder in PowerShell)
-Profiles in this project: ${names}
 Test command: ${q.test||'not set'}
 
 Your job:
 - Talk with me, make the work clear and decide together.
 - Do small changes (a few lines, one file) yourself.
-- Give large, clear work to Accora. Give connected work to one profile; split only independent parts across a team.
-- Keep tasks small: a few files and at most about 10 minutes of work each. Build a new app step by step: first the smallest working version, then one task per feature.
+- Give large work to Accora. Write the goal, our decisions and when it counts as done. Do not choose profiles, models, splits or steps; Accora does that.
 
-Commands:
-${exe} usage | Out-String
+Command:
 @'
-<task>
-'@ | ${exe} edit '${worker}' - | Out-String
-@'
-<task>
-'@ | ${exe} team --edit --auto --all '${lead}' - | Out-String
+<goal>
+'@ | ${exe} do - | Out-String
 
 Rules:
-- Send one command and wait for it; set your timeout to 30 minutes. After 10 minutes check status once: if written_files is still 0, stop it with accora stop <id> and make the task smaller. Do not poll.
-- In the task, write the goal, the files to change, shared interfaces and when it counts as done.
-- Do not redo or reread work you gave to Accora. Show me changed, test, tokens and reply.model (the model used) from the result, then review the changes with me.
+- Send one command and wait for it; set your timeout to 60 minutes. If you need to, check ${exe} report once; do not poll.
+- Show me task, plan_steps, changed, model_used, tokens and tests for each worker in the result.
 ${testRule}
-- If this chat's account is also an Accora profile, do not pick that profile; both would spend the same quota.
-- If a quota runs out, Accora moves to another account of the same provider; do not switch accounts yourself.
+- Do not redo or reread work you gave to Accora; review the changes with me.
 
 Do not run anything yet; first ask me what I want to do.`)
 }

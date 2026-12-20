@@ -274,6 +274,8 @@ pub(crate) fn prepare_quotas(
 
 pub(crate) const LIMIT:&str="Eş zamanlı ajan sınırına ulaşıldı.";
 pub(crate) const MEMORY:&str="Bellek az. Çalışan bir görevin bitmesi gerekiyor.";
+const STALL:u64=600;
+pub(crate) const STALLED:&str="Görev 10 dakikadır hiçbir dosya yazmadı ve durduruldu. Görevi daha küçük adımlara bölün.";
 const QUOTA:&str="Seçilen profilin kotası dolu. Görev durduruldu.";
 
 fn full(q:&Quota)->bool {[&q.short,&q.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now())}
@@ -495,6 +497,7 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
     let mut beat=now();
     let clock=std::time::Instant::now();
     let before=edit_root.as_ref().filter(|_|native).map(|root|crate::checks::fingerprint(root));
+    let (start,mut looked)=(now(),now());
     let result=providers::ask(p,project,&model,req,external,&nested,||{
         let state:String=db.query_row("SELECT state FROM runs WHERE id=?1",[id],|r|r.get(0)).map_err(err)?;
         if state!="running" || crate::team::check(db,req.batch).is_err(){stopped=true;return Err("Görev durduruldu.".into())}
@@ -502,6 +505,11 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
             beat=now();
             if req.batch!=0 {db.execute("UPDATE team_reports SET heartbeat=?1 WHERE id=?2",params![beat,req.batch]).map_err(err)?;}
             db.execute("UPDATE runs SET heartbeat=?1 WHERE id=?2",params![beat,id]).map_err(err)?;
+        }
+        // An edit that has written nothing for this long is stuck or far too large: stop it instead of waiting.
+        if let Some(root)=edit_root.as_ref().filter(|_|native && now().saturating_sub(start)>=STALL && now().saturating_sub(looked)>=60) {
+            looked=now();
+            if crate::checks::written_since(root,start).is_empty() {return Err(STALLED.into())}
         }
         Ok(())
     });

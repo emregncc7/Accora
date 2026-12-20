@@ -27,6 +27,7 @@ pub const HELP:&str="Accora · yerel proje komutları
     --file listeli edit. Ekipte yalnız kendi dosyasını görür: --worker ile veya --auto ile katılır,
     yönetici veya denetçi olamaz. Model önce LM Studio'da yüklenmeli.
   accora manage --edit <Claude> <profil> <mesaj> Yönetici yönlendirir, yalnız çalışan yazar
+  accora do <mesaj>           Önerilen yol: hedefi ver; bölmeyi, profilleri, modelleri ve adımları Accora seçer
   accora team [--edit] [--budget N] [--full-context] --all <yönetici> <mesaj>
     --auto                    Yönetici uygun adaylardan en küçük ekibi seçer
     --file <yol>              İzinli yazma hedefi, her dosya için tekrarla
@@ -119,6 +120,22 @@ pub fn cli(args:&[String])->Result<Value>{
             if all {t.workers=accessible().filter(|p|p.id!=t.manager && p.access.read &&
                 (matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex") || (t.auto && p.provider=="LMStudio"))).map(|p|p.id).collect();}
             t.prompt=tail[1..].join(" ");
+            if t.prompt=="-" {
+                t.prompt.clear();
+                std::io::stdin().take(49153).read_to_string(&mut t.prompt).map_err(err)?;
+            }
+            crate::team::run(&mut db,t,true)
+        }
+        // One entry for an agent: Accora picks the planner, the workers, the split, the steps and the models.
+        "do" if args.len()>=2=>{
+            let busy=active_runs(&db)?;
+            let used=|p:&Profile|[&p.quota.short,&p.quota.weekly].iter().filter_map(|w|w.as_ref().map(|l|l.used)).fold(0.0,f64::max);
+            let manager=accessible().filter(|p|p.provider=="Claude" && p.automatic && p.access.read && !busy.iter().any(|b|b.1==p.id))
+                .min_by(|a,b|used(a).total_cmp(&used(b))).ok_or("Planlama için bu projede otomatik işaretli bir Claude profili gerekli.")?.id;
+            let mut t=crate::team::Team{project:project.id,manager,auto:true,edit:project.allow_edits,..Default::default()};
+            t.workers=accessible().filter(|p|p.id!=manager && p.access.read &&
+                matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex"|"LMStudio")).map(|p|p.id).collect();
+            t.prompt=args[1..].join(" ");
             if t.prompt=="-" {
                 t.prompt.clear();
                 std::io::stdin().take(49153).read_to_string(&mut t.prompt).map_err(err)?;
