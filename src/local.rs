@@ -21,6 +21,11 @@ fn loaded(v:&Value,wanted:&str)->Result<String>{
     ids.find(|id|*id==wanted).map(str::to_owned).ok_or_else(||NOT_LOADED.into())
 }
 
+/// Whether LM Studio answers and has a language model loaded; never loads one.
+pub fn ready()->bool {
+    curl(String::new(),"=http",MODELS,"5",FAILED,||Ok(())).and_then(|v|loaded(&v,"")).is_ok()
+}
+
 fn response(v:&Value)->Result<Reply>{
     let choice=&v["choices"][0];
     let text=choice["message"]["content"].as_str().map(str::trim).unwrap_or("");

@@ -23,7 +23,8 @@ pub const HELP:&str="Accora · yerel proje komutları
     Claude ve Gemini kendi araçlarıyla yazar, yalnız projenin test komutunu çalıştırabilir.
     Gemini için hedefleri her zaman, Claude için yeni dosya izni kapalıysa --file ile verin.
     LM Studio bu bilgisayarda yüklü modeli kullanır: araçsız, ücretsiz, yavaş. Yalnız quick ve
-    --file listeli edit; ekip ve rol görevlerine katılmaz. Model önce LM Studio'da yüklenmeli.
+    --file listeli edit. Ekipte yalnız kendi dosyasını görür: --worker ile veya --auto ile katılır,
+    yönetici veya denetçi olamaz. Model önce LM Studio'da yüklenmeli.
   accora manage --edit <Claude> <profil> <mesaj> Yönetici yönlendirir, yalnız çalışan yazar
   accora team [--edit] [--budget N] [--full-context] --all <yönetici> <mesaj>
     --auto                    Yönetici uygun adaylardan en küçük ekibi seçer
@@ -108,7 +109,9 @@ pub fn cli(args:&[String])->Result<Value>{
             if t.auto && t.workers.is_empty(){all=true}
             if tail.len()<2 || all!=t.workers.is_empty() {return Err(HELP.into())}
             t.manager=find(&tail[0])?;
-            if all {t.workers=accessible().filter(|p|p.id!=t.manager && p.access.read && matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex")).map(|p|p.id).collect();}
+            // --all gives every worker a task, so a slow local model joins only when the manager may skip it.
+            if all {t.workers=accessible().filter(|p|p.id!=t.manager && p.access.read &&
+                (matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex") || (t.auto && p.provider=="LMStudio"))).map(|p|p.id).collect();}
             t.prompt=tail[1..].join(" ");
             if t.prompt=="-" {
                 t.prompt.clear();

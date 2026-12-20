@@ -770,10 +770,12 @@ async function tasksView(q){
 }
 function teamView(q){
   const profiles=allowed(q.id).filter(p=>supportsQuota(p)&&permissions(p).read&&state.tools[p.provider])
+  // A local model may work on its own files but cannot plan, so it is never a manager.
+  const helpers=allowed(q.id).filter(p=>p.provider==='LMStudio'&&permissions(p).read)
   const lead=profiles.find(p=>p.id===managerId)||profiles.find(p=>p.provider==='Claude')||profiles[0]
   const locked=pendingTeams.has(q.id)
   $('page').insertAdjacentHTML('beforeend',`<section class="panel stack" id="batch-input">
-    ${profiles.length<2?tr('En az iki uygun profil gerekli.','At least two eligible profiles are required.'):`
+    ${!profiles.length||profiles.length+helpers.length<2?tr('En az iki uygun profil gerekli.','At least two eligible profiles are required.'):`
     <div class="spread wrap">${pick('batch-lead',tr('Yönetici','Manager'),choices(profiles),lead.id)}
     <label class="stack">${tr('Token bütçesi','Token budget')}<input id="batch-budget" type="number" min="1" max="9007199254740991" step="1" placeholder="${tr('Sınırsız','Unlimited')}"></label></div>
     <details class="permissions"><summary>${tr('Çalışanlar','Workers')} · <span id="batch-count"></span></summary>
@@ -791,9 +793,9 @@ function teamView(q){
   if(!demo)watchTeam(q.id,$('batch-report'))
   if(!$('batch-lead'))return
   const selectedWorkers=()=>[...document.querySelectorAll('#batch-members input:checked')].map(el=>+el.value)
-  const count=()=>{$('batch-count').textContent=selectedWorkers().length+' / '+(profiles.length-1)}
+  const count=()=>{$('batch-count').textContent=selectedWorkers().length+' / '+(profiles.length-1+helpers.length)}
   function members(){
-    $('batch-members').innerHTML=profiles.filter(p=>p.id!==+$('batch-lead').value).map(p=>{
+    $('batch-members').innerHTML=[...profiles.filter(p=>p.id!==+$('batch-lead').value),...helpers].map(p=>{
       const a=permissions(p), grants=canWrite(p,q)?[a.edit&&tr('Mevcut dosyaları düzenle','Edit existing files'),a.create&&tr('Yeni dosya oluştur','Create files')].filter(Boolean).join(' · '):tr('Salt okunur','Read only')
       return `<label class="field"><span>${esc(p.name)} · ${provider(p.provider)}<br><small>${grants}${p.fast?' · Fast':''}</small></span><input type="checkbox" value="${p.id}" ${checked(p.automatic)}></label>`
     }).join('')
