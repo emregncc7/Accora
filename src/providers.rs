@@ -285,6 +285,15 @@ pub(crate) fn model_menu(p:&Profile)->Vec<String> {
     }
 }
 
+/// Codex prints no model name; with --ignore-user-config it runs the account's first listed model.
+fn codex_default(p:&Profile)->String {
+    p.home().ok().and_then(|h|fs::read(h.join("models_cache.json")).ok())
+        .and_then(|b|serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v|v["models"].as_array().and_then(|m|m.iter().filter(|m|m["visibility"]=="list")
+            .min_by_key(|m|m["priority"].as_u64().unwrap_or(u64::MAX)).and_then(|m|m["slug"].as_str()).map(String::from)))
+        .unwrap_or_default()
+}
+
 pub(crate) fn validate_model(model:&str)->Result<()> {
     if model.starts_with('-') || model.len()>120 || !model.chars().all(|c|c.is_ascii_alphanumeric()||"._:/-".contains(c)){
         return Err("Geçersiz model kimliği.".into());
@@ -486,6 +495,9 @@ pub struct Reply {
     pub cache_write:u64,
     pub thinking:u64,
     pub reported_total:Option<u64>,
+    // The model that answered: from the provider's output, else the one requested or the provider's default.
+    #[serde(skip_serializing_if="String::is_empty")]
+    pub model:String,
     #[serde(skip_serializing_if="Option::is_none")]
     pub tool_calls:Option<u64>,
     #[serde(skip_serializing_if="Option::is_none")]
@@ -586,7 +598,9 @@ impl Reply {
                     self.read_size(&item["result"]["content"]);
                 }
             }
+            "system"|"init" if v["model"].is_string()=>self.model=v["model"].as_str().unwrap_or_default().into(),
             "assistant"=>{
+                if let Some(m)=v["message"]["model"].as_str(){self.model=m.into()}
                 if let Some(parts)=v["message"]["content"].as_array(){
                     *self.tool_calls.get_or_insert(0)+=parts.iter().filter(|s|s["type"]=="tool_use").count() as u64;
                     for part in parts.iter().filter(|s|s["type"]=="tool_use"){
@@ -750,13 +764,14 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
         }
         let send=|prompt:&str,check|if p.provider=="DeepSeek"{crate::deepseek::ask(p.id,model,prompt,request.budget,request.edit,check)}
             else{crate::local::ask(model,prompt,request.budget,request.edit,check)};
-        if !request.edit {return send(&request.prompt,check)}
+        let named=|mut r:Reply|{if r.model.is_empty(){r.model=model.into()}r};
+        if !request.edit {return send(&request.prompt,check).map(named)}
         // The API has no tools: send only the listed files. Accora checks and applies the JSON answer.
         let root=folder(Path::new(&project.path))?;
         let sources=crate::edits::listed_sources(&root,&request.files,nested,256*1024)?;
         let prompt=crate::edits::prompt_with(p.rights(project),request,"You have no tools. The listed files follow the task.")
             +"\nFiles:"+&sources;
-        return send(&prompt,check)
+        return send(&prompt,check).map(named)
     }
     let mut cmd=command(p)?;
     let isolated=request.isolated();
@@ -887,6 +902,7 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
     if !drained(&reader,&mut job){return Err("Sağlayıcı çıkış akışını kapatmadı.".into())}
     let mut reply=reader.join().map_err(|_|"Yanıt okunamadı.")?;
     reply.resources=resources;
+    if reply.model.is_empty() {reply.model=if model.is_empty() && p.provider=="Codex" {codex_default(p)} else {model.into()};}
     if reply.budget_stop {return Ok(reply)}
     if isolated || external || request.manager!=0 || request.edit || request.batch!=0 {reply.session.clear();}
     // Gemini ends without a summary once an action is refused; its writes still stand.

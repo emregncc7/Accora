@@ -1142,3 +1142,12 @@ fn a_used_up_account_hands_over_only_to_an_automatic_one() {
     assert!(!jobs::exhausted(&mut db, &Request { task: 3, ..req.clone() }, "Seçilen profilin kotası dolu. Görev durduruldu."));
     assert!(!jobs::exhausted(&mut db, &req, "Profil bu projeye kapalı."));
 }
+#[test]
+fn the_answering_model_is_recorded() {
+    let mut r = Reply::default();
+    r.parse(&json!({"type": "system", "subtype": "init", "model": "claude-x"}));
+    assert_eq!(r.model, "claude-x");
+    r.parse(&json!({"type": "assistant", "message": {"model": "claude-y", "content": []}}));
+    assert_eq!(r.model, "claude-y");
+    assert_eq!(serde_json::to_value(&r).unwrap()["model"], "claude-y");
+}

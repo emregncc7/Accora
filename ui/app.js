@@ -639,6 +639,7 @@ async function createProject(){
   }
   await save(c=>c.projects.push({name,path}))
   go('project',cfg.projects.at(-1).id)
+  starter()
 }
 function projectGrants(q){
   const scoped=q.grants!=null
@@ -714,6 +715,87 @@ function settings(){  const number=(id,title,value,min,max)=>`<label class="fiel
     const key='grants-'+p.id
     if($(key))$(key).onchange=()=>{$(key+'-list').hidden=!$(key).checked}
   }
+}
+// A starter text for the tool the user will talk to. Accora writes nothing into the project.
+const starterTools=['Codex','Claude Desktop','Antigravity','Accora']
+function starterText(tool){
+  const q=project(), exe=`& '${state.exe.replaceAll("'","''")}'`, list=allowed(q.id)
+  const names=list.map(p=>p.name).join(', ')||'-'
+  const lead=(list.find(p=>p.provider==='Claude')||list[0])?.name||'profile'
+  const worker=(list.find(p=>p.provider==='Codex')||list[0])?.name||'profile'
+  if(tool===3)return tr('Amaç:\nDeğişecek dosyalar:\nBilinmesi gerekenler (arayüzler, kurallar):\nBitti sayılması için:','Goal:\nFiles to change:\nWhat to know (interfaces, rules):\nDone when:')
+  const app=starterTools[tool]
+  return tr(`Bu projede seninle (${app}) ve Accora ile çalışacağız. Accora bu bilgisayardaki birden çok yapay zekâ hesabını yönetir, işleri onlara dağıtır ve kotayı yayar.
+
+Proje klasörü: ${q.path}
+Accora komutu: ${exe} (proje klasöründen, PowerShell ile çalıştır)
+Bu projedeki profiller: ${names}
+Test komutu: ${q.test||'tanımlı değil'}
+
+Senin işin:
+- Benimle konuş, ne yapılacağını netleştir, kararları birlikte verelim.
+- Küçük işleri (birkaç satır, tek dosya) kendin yap.
+- Büyük ve net işleri Accora'ya ver. Birbirine bağlı işi tek profile ver; yalnız bağımsız parçaları ekibe böl.
+
+Komutlar:
+${exe} usage | Out-String
+@'
+<görev>
+'@ | ${exe} edit '${worker}' - | Out-String
+@'
+<görev>
+'@ | ${exe} team --edit --auto --all '${lead}' - | Out-String
+
+Kurallar:
+- Tek komut gönder ve bitmesini bekle. 30 dakikaya kadar sürebilir; zaman aşımını buna göre ayarla. status ile sürekli sorgulama.
+- Görev metnine amacı, değişecek dosyaları, paylaşılan arayüzleri ve bitti sayılma ölçütünü yaz.
+- Accora'ya verdiğin işi kendin tekrar yapma, dosyaları baştan okuma. Sonuçta changed, test ve tokens alanlarına bak, sonra değişiklikleri benimle incele.
+- Bu sohbetin hesabı Accora'da da profil olarak varsa o profili seçme; ikisi aynı kotayı harcar.
+- Kota dolarsa Accora aynı sağlayıcının başka hesabına geçer; hesap değiştirmeye çalışma.
+
+Şimdi bir şey çalıştırma; önce ne yapmak istediğimi sor.`,`In this project we will work with you (${app}) and Accora. Accora manages several AI accounts on this computer, hands work to them and spreads the quota.
+
+Project folder: ${q.path}
+Accora command: ${exe} (run from the project folder in PowerShell)
+Profiles in this project: ${names}
+Test command: ${q.test||'not set'}
+
+Your job:
+- Talk with me, make the work clear and decide together.
+- Do small changes (a few lines, one file) yourself.
+- Give large, clear work to Accora. Give connected work to one profile; split only independent parts across a team.
+
+Commands:
+${exe} usage | Out-String
+@'
+<task>
+'@ | ${exe} edit '${worker}' - | Out-String
+@'
+<task>
+'@ | ${exe} team --edit --auto --all '${lead}' - | Out-String
+
+Rules:
+- Send one command and wait for it. It can take up to 30 minutes; set your timeout for that. Do not poll with status.
+- In the task, write the goal, the files to change, shared interfaces and when it counts as done.
+- Do not redo or reread work you gave to Accora. Check changed, test and tokens in the result, then review the changes with me.
+- If this chat's account is also an Accora profile, do not pick that profile; both would spend the same quota.
+- If a quota runs out, Accora moves to another account of the same provider; do not switch accounts yourself.
+
+Do not run anything yet; first ask me what I want to do.`)
+}
+function starter(){
+  const q=project()
+  modal(tr('Nereden çalışacaksın?','Where will you work?'),`<p>${tr('Seçtiğin araç için başlangıç metni kopyalanır. Yeni sohbetin başına yapıştır. Accora seçilirse görev şablonu kopyalanır.','The starter text for your tool is copied. Paste it at the start of a new chat. Accora copies a task template.')}</p>
+    <div class="actions">${starterTools.map((n,i)=>`<button data-action="starter" data-id="${i}">${esc(n)}</button>`).join('')}</div>
+    ${cfg.external&&q.external?'':`<small>${tr('Ajanın Accora komutlarını çalıştırabilmesi için Ayarlar → Harici yönetici bölümünde yerel komutları ve bu projeyi aç.','To let the agent run Accora commands, allow local commands and this project in Settings → External manager.')}</small>`}
+    <small id="starter-note"></small><pre class="example" id="starter-text" hidden></pre>`)
+}
+async function copyStarter(tool){
+  const text=starterText(tool)
+  $('starter-text').textContent=text
+  $('starter-text').hidden=false
+  try{await navigator.clipboard.writeText(text);$('starter-note').textContent=tr('Kopyalandı.','Copied.')}
+  catch{$('starter-note').textContent=tr('Kopyalanamadı; metni aşağıdan seçip kopyala.','Could not copy; select the text below.')}
 }
 function guide(){
   const exe=state.exe.replaceAll("'","''")
@@ -897,7 +979,7 @@ function paintTeam(r){
         const pct=n=>n==null?'—':fmt(Math.round(n*100)/100)+'%'
         return pct(a.before?.[k]?.used)+' → '+pct(a.after_quota?.[k]?.used)+(a.delta?.[k]!=null?' (+'+fmt(a.delta[k])+')':'')
       }
-      return `<details class="permissions"><summary>${esc(profile(a.profile)?.name||'#'+a.profile)} · ${fmt(a.elapsed_ms)} ms${a.after?.length?' · ← '+a.after.join(', '):''}</summary>
+      return `<details class="permissions"><summary>${esc(profile(a.profile)?.name||'#'+a.profile)}${a.model_used?' · '+esc(a.model_used):''} · ${fmt(a.elapsed_ms)} ms${a.after?.length?' · ← '+a.after.join(', '):''}</summary>
       <small>${w?`CPU ${fmt(w.cpu_ms)} ms · Peak commit ${fmt(w.peak_commit)} B · I/O ↓${fmt(w.io_read)} ↑${fmt(w.io_write)} B · `:''}${tr('Okuma','Reads')} ${fmt(a.read_calls)} · ${tr('Yazılan dosyalar','Files written')} ${fmt(a.written_files)}</small>
       ${a.run?`<p class="setting-note">${tr('Model','Model')} · ${esc(a.model||tr('varsayılan','default'))} · ${tr('Düşünme','Reasoning')} · ${esc(a.effort||'—')} ·${tr('5 saat','5 hours')} ${quota('short')} · ${tr('Haftalık','Weekly')} ${quota('weekly')}${a.retry_of?' · '+tr('Tekrar','Retries')+' #'+a.retry_of:''}</p>`:''}
       ${text?`<pre class="example">${esc(text)}</pre>`:''}</details>`
@@ -1203,12 +1285,14 @@ async function act(action,id){
       render()
       return notice(tr('Ayarlar kaydedildi.','Settings saved.'))
     case 'guide':return guide()
+    case 'start-text':return starter()
+    case 'starter':return copyStarter(id)
     case 'folder-info':{
       const p=project(), repos=demo?[]:await api('repositories',{id:p.id})
       const selectors=repos.length?`<h3>${tr('Otomatik kapsamdaki alt depolar','Nested repositories in automatic scope')}</h3>
         ${repos.map((name,i)=>toggle('repo-'+i,esc(name),p.repositories?.includes(name))).join('')}
         <button id="save-repos">${tr('Kapsamı kaydet','Save scope')}</button>`:''
-      modal(p.name,`<p>${esc(p.path)}</p>${selectors}<small>${tr('Klasör ve dosyaları korunur. Listeden kaldırırsan projeye ait roller de kaldırılır.','Files and folders are kept. Removing this project also removes its roles.')}</small><div class="actions"><button class="danger" data-action="remove-project">${tr('Listeden kaldır','Remove from list')}</button><button data-action="settings">${tr('Erişim ayarları','Access settings')}</button></div>`)
+      modal(p.name,`<p>${esc(p.path)}</p>${selectors}<small>${tr('Klasör ve dosyaları korunur. Listeden kaldırırsan projeye ait roller de kaldırılır.','Files and folders are kept. Removing this project also removes its roles.')}</small><div class="actions"><button class="danger" data-action="remove-project">${tr('Listeden kaldır','Remove from list')}</button><button data-action="start-text">${tr('Başlangıç metni','Starter text')}</button><button data-action="settings">${tr('Erişim ayarları','Access settings')}</button></div>`)
       if(repos.length)$('save-repos').onclick=()=>guard($('save-repos'),async()=>{
         const selected=repos.filter((_,i)=>$('repo-'+i).checked)
         await save(c=>c.projects.find(q=>q.id===p.id).repositories=selected)

@@ -124,6 +124,7 @@ fn plan(raw:&str,team:&Team,cfg:&Config)->Result<Vec<Task>>{
 }
 
 pub fn measure(row:&mut Value,r:&providers::Reply){
+    if !r.model.is_empty() {row["model_used"]=json!(r.model);}
     if r.tokens()>0 {
         row["tokens"]=json!(r.tokens());
         for (i,(key,value)) in [("input",r.input),("output",r.output),("cache_read",r.cache_read),
