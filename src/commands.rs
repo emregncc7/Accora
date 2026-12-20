@@ -9,7 +9,7 @@ pub const HELP:&str="Accora · yerel proje komutları
   accora usage                Saklanan kotalar ve bugünkü tokenlar
   accora refresh <profil>     Seçilen profilin kotasını yenile
   accora run <profil> <mesaj> Salt okunur tek görev
-  accora quick <profil> <mesaj> Claude veya Gemini ile tek soru
+  accora quick <profil> <mesaj> Claude, Gemini veya LM Studio ile tek soru
   accora ask <profil> <mesaj> Basit tamsayı işlemini yerelde çöz, diğer soruları quick ile ilet
   accora manage [--project] <Claude> <profil> <mesaj> Hafif yönetici, varsayılan dosyasız
   Profil adından önce eklenebilen seçenekler
@@ -19,9 +19,11 @@ pub const HELP:&str="Accora · yerel proje komutları
     --file src/a.ts           Yazmayı bu göreli dosyayla sınırla (tekrarlanabilir)
     --focus src/a.py:run,2-8 Seçili kodla araçsız inceleme (run veya manage --project)
   accora --text quick <profil> <mesaj> Yalnızca yanıtı döndür (run, role, ask, manage için de geçerli)
-  accora edit <profil> <mesaj> İzinli proje ve profille düzenleme (Claude, Gemini, Codex)
+  accora edit <profil> <mesaj> İzinli proje ve profille düzenleme (Claude, Gemini, Codex, LM Studio)
     Claude ve Gemini kendi araçlarıyla yazar, yalnız projenin test komutunu çalıştırabilir.
     Gemini için hedefleri her zaman, Claude için yeni dosya izni kapalıysa --file ile verin.
+    LM Studio bu bilgisayarda yüklü modeli kullanır: araçsız, ücretsiz, yavaş. Yalnız quick ve
+    --file listeli edit; ekip ve rol görevlerine katılmaz. Model önce LM Studio'da yüklenmeli.
   accora manage --edit <Claude> <profil> <mesaj> Yönetici yönlendirir, yalnız çalışan yazar
   accora team [--edit] [--budget N] [--full-context] --all <yönetici> <mesaj>
     --auto                    Yönetici uygun adaylardan en küçük ekibi seçer
