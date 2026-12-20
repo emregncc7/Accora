@@ -750,6 +750,7 @@ Kurallar:
 - Tek komut gönder ve bitmesini bekle. 30 dakikaya kadar sürebilir; zaman aşımını buna göre ayarla. status ile sürekli sorgulama.
 - Görev metnine amacı, değişecek dosyaları, paylaşılan arayüzleri ve bitti sayılma ölçütünü yaz.
 - Accora'ya verdiğin işi kendin tekrar yapma, dosyaları baştan okuma. Sonuçta changed, test, tokens ve reply.model (kullanılan model) alanlarını bana göster, sonra değişiklikleri benimle incele.
+- Accora'nın test sonucunu yeterli say; ek doğrulamayı (tarayıcı, simülasyon) yalnız ben istersem yap.
 - Bu sohbetin hesabı Accora'da da profil olarak varsa o profili seçme; ikisi aynı kotayı harcar.
 - Kota dolarsa Accora aynı sağlayıcının başka hesabına geçer; hesap değiştirmeye çalışma.
 
@@ -778,6 +779,7 @@ Rules:
 - Send one command and wait for it. It can take up to 30 minutes; set your timeout for that. Do not poll with status.
 - In the task, write the goal, the files to change, shared interfaces and when it counts as done.
 - Do not redo or reread work you gave to Accora. Show me changed, test, tokens and reply.model (the model used) from the result, then review the changes with me.
+- Treat Accora's test result as enough; do extra checks (browser, simulation) only when I ask.
 - If this chat's account is also an Accora profile, do not pick that profile; both would spend the same quota.
 - If a quota runs out, Accora moves to another account of the same provider; do not switch accounts yourself.
 
