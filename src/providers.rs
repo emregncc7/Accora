@@ -831,7 +831,7 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
         }
         _=>return Err("Bu sağlayıcı için ayrı terminal kullanın.".into())
     }
-    let (_job, mut child) = crate::process::spawn(cmd.creation_flags(HIDDEN)
+    let (job, mut child) = crate::process::spawn(cmd.creation_flags(HIDDEN)
         .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(err)?;
     let output=child.stdout.take().unwrap();
     // Keep only the last stderr line, so a refusal says why without storing the whole log.
@@ -869,25 +869,22 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
     thread::spawn(move||{let _=stdin.write_all(message.as_bytes());});
     let started=Instant::now();
     let resources;
+    let mut job=Some(job);
     let status=loop {
         if let Some(status) = child.try_wait().map_err(err)? {
-            resources=if request.batch!=0 {crate::process::usage(&_job)}else{None};
+            resources=if request.batch!=0 {job.as_ref().and_then(crate::process::usage)}else{None};
             break status;
         }
         if started.elapsed().as_secs()>1800 {return Err("30 dakika sınırına ulaşıldı.".into())}
         check()?;
         if stopping.recv_timeout(Duration::from_millis(700)).is_ok(){
-            resources=if request.batch!=0 {crate::process::usage(&_job)}else{None};
-            drop(_job);
+            resources=if request.batch!=0 {job.as_ref().and_then(crate::process::usage)}else{None};
+            job=None;
             break child.wait().map_err(err)?
         }
         if reader.is_finished(){thread::sleep(Duration::from_millis(25));}
     };
-    for _ in 0..20 {
-        if reader.is_finished(){break}
-        thread::sleep(Duration::from_millis(50));
-    }
-    if !reader.is_finished(){return Err("Sağlayıcı çıkış akışını kapatmadı.".into())}
+    if !drained(&reader,&mut job){return Err("Sağlayıcı çıkış akışını kapatmadı.".into())}
     let mut reply=reader.join().map_err(|_|"Yanıt okunamadı.")?;
     reply.resources=resources;
     if reply.budget_stop {return Ok(reply)}
@@ -901,4 +898,34 @@ pub fn ask(p:&Profile,project:&Project,model:&str,request:&crate::jobs::Request,
         return Err(format!("{} yanıt vermedi. Giriş, model, izin ve kota durumunu kontrol edin. Başka profil kullanılmadı.{why}",p.provider))
     }
     Ok(reply)
+}
+
+/// Waits for the reader once the provider has exited. A process it left behind can keep the pipe
+/// open; closing the job ends such processes, as the end of the task would anyway, and the pipe with them.
+fn drained<T>(reader:&thread::JoinHandle<T>,job:&mut Option<std::os::windows::io::OwnedHandle>)->bool{
+    for i in 0..60 {
+        if reader.is_finished(){return true}
+        if i==20 {*job=None;}
+        thread::sleep(Duration::from_millis(50));
+    }
+    reader.is_finished()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn leftover_process_does_not_hold_the_reply(){
+        // cmd exits at once; the ping it starts keeps the same stdout open for half a minute.
+        let (job,mut child)=crate::process::spawn(Command::new("cmd").args(["/c","start /b ping -n 30 127.0.0.1 & echo done"])
+            .creation_flags(HIDDEN).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())).unwrap();
+        let out=child.stdout.take().unwrap();
+        let reader=thread::spawn(move||BufReader::new(out).lines().map_while(|l|l.ok()).any(|l|l.trim()=="done"));
+        child.wait().unwrap();
+        let started=Instant::now();
+        assert!(drained(&reader,&mut Some(job)));
+        assert!(started.elapsed()<Duration::from_secs(5));
+        assert!(reader.join().unwrap(),"the output written before the exit is kept");
+    }
 }
