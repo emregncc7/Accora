@@ -522,9 +522,11 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
                 let path=std::path::Path::new(f);
                 path.strip_prefix(&project.path).unwrap_or(path).to_string_lossy().replace('\\',"/")
             }).collect();
-            // Shell writes leave no tool event: compare the files themselves.
+            // Shell writes leave no tool event: compare the files themselves. Team workers run at the same
+            // time, so a run with its own file list counts only those files.
             if let (Some(root),Some(before))=(edit_root.as_ref(),before.as_ref()) {
-                for f in crate::checks::changed(root,before) {if !changed.contains(&f) {changed.push(f)}}
+                let mine=|f:&String|req.files.is_empty() || req.files.iter().any(|g|g.replace('\\',"/").trim_start_matches("./")==f);
+                for f in crate::checks::changed(root,before) {if mine(&f) && !changed.contains(&f) {changed.push(f)}}
             }
             if req.batch!=0 {
                 let root=std::path::Path::new(&project.path);
