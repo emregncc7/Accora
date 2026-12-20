@@ -14,6 +14,7 @@ const paths = {
   grid:'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z',
   people:'M15 20v-2a5 5 0 0 0-5-5H7a5 5 0 0 0-5 5v2M12 7a3.5 3.5 0 1 1-7 0 3.5 3.5 0 0 1 7 0M16 4a3 3 0 0 1 0 6M18 14q4 1 4 6',
   gear:'M4 6h16M4 12h16M4 18h16M9 4v4M16 10v4M8 16v4',
+  chart:'M3 20h18M6 20v-6M11 20V5M16 20v-9M21 20V9',
   plus:'M4 12h16M12 4v16', close:'M5 5l14 14M19 5 5 19',
   folder:'M2 6q0-2 2-2h6l2 3h8q2 0 2 2v9q0 2-2 2H4q-2 0-2-2z',
   search:'M17 10a7 7 0 1 1-14 0 7 7 0 1 1 14 0M15 15l6 6',
@@ -232,10 +233,11 @@ function render(){
     `<div class="spread"><h3>${tr('Projeler','Projects')}</h3><button class="ghost icon" data-action="folder" title="${tr('Proje ekle','Add project')}" aria-label="${tr('Proje ekle','Add project')}">${icon('plus')}</button></div>`+
     cfg.projects.map(p=>navLink('project',p.name,'folder',p.id)).join('')+
     (cfg.projects.length?'':`<button class="ghost" data-action="folder">${tr('Klasör seç','Choose folder')}</button>`)
-  $('settings-link').innerHTML=navLink('settings',tr('Ayarlar','Settings'),'gear')
+  $('settings-link').innerHTML=navLink('benchmark','Benchmark','chart')+navLink('settings',tr('Ayarlar','Settings'),'gear')
   $('demo').hidden=!demo
   if(page==='project' && project()) workspace()
   else if(page==='settings') settings()
+  else if(page==='benchmark') benchmark()
   else if(page==='add') profileForm()
   else overview()
   drawArt()
@@ -661,8 +663,23 @@ function collectGrants(p){
   }
   p.grants=grants
 }
-function settings(){
-  const number=(id,title,value,min,max)=>`<label class="field">${title}<input type="number" id="${id}" value="${value}" min="${min}" max="${max}" required></label>`
+// One measured comparison: the same Farm game task run four ways. Lower time and tokens are better.
+const benchRuns=[
+  ['Codex Desktop · tek hesap','Codex Desktop · single account',351,2010,44],
+  ['Codex Desktop + Accora ekibi','Codex Desktop + Accora team',569,3380,44],
+  ['Accora · tek Codex','Accora · single Codex',186,422,38],
+  ['Accora · otomatik ekip','Accora · automatic team',368,668,43]]
+function benchmark(){
+  const chart=(title,i,show)=>{
+    const max=Math.max(...benchRuns.map(r=>r[i]))
+    return `<section class="panel"><h2>${title}</h2>${benchRuns.map(r=>`<div class="bench" title="${esc(tr(r[0],r[1]))}: ${show(r[i])}"><span class="truncate">${esc(tr(r[0],r[1]))}</span><span class="track"><span style="width:${r[i]/max*100}%"></span></span><b>${show(r[i])}</b></div>`).join('')}</section>`
+  }
+  $('page').innerHTML=heading('Benchmark')+`<p><small>${tr('Aynı görev (Farm oyunu, sürüm 2) · 20 Aralık 2026 · Gizli testler her koşuda 12/12 geçti.','Same task (Farm game, version 2) · 20 Dec 2026 · Hidden tests passed 12/12 in every run.')}</small></p><div class="groups">`+
+    chart(tr('Süre · dakika (az olan iyi)','Time · minutes (lower is better)'),2,v=>(v/60).toFixed(1))+
+    chart(tr('Token · bin (az olan iyi)','Tokens · thousands (lower is better)'),3,v=>v.toLocaleString(locale()))+
+    chart(tr('Kör denetim puanı · 60 üzerinden','Blind review score · out of 60'),4,v=>v+'/60')+`</div>`
+}
+function settings(){  const number=(id,title,value,min,max)=>`<label class="field">${title}<input type="number" id="${id}" value="${value}" min="${min}" max="${max}" required></label>`
   $('page').innerHTML=heading(tr('Ayarlar','Settings'),`<button class="primary" data-action="save-settings">${tr('Kaydet','Save')}</button>`)+`
     <div class="groups">
       <section class="panel"><h2 class="row">${icon('gear')} ${tr('Görünüm','Appearance')}</h2>
@@ -1122,7 +1139,7 @@ async function act(action,id){
     case 'demo':return preview()
     case 'leave':use(await window.__TAURI__.core.invoke('request',{action:'load',data:{}}));demo=false;return go('home')
     case 'reload':use(await api('load'));render();return poll()
-    case 'project':case 'home':case 'profiles':case 'settings':case 'add':return go(action,id)
+    case 'project':case 'home':case 'profiles':case 'settings':case 'benchmark':case 'add':return go(action,id)
     case 'folder':return folderForm()
     case 'browse':{
       const path=await api('pick')
