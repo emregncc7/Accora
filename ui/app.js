@@ -135,6 +135,7 @@ function localizedError(error){
     'Görev durduruldu.':'Task stopped.',
     'Profil bu projeye kapalı.':'Profile does not have access to this project.',
     'Eş zamanlı ajan sınırına ulaşıldı.':'Concurrent agent limit reached.',
+    'Bellek az. Çalışan bir görevin bitmesi gerekiyor.':'Low memory. Wait for a running task to finish.',
     'İlgili kod bulunamadı. Görevi daraltın veya elle kapsam seçin.':'No matching code. Narrow the task or select code manually.',
     'Yönetici kapsam seçmedi. Çalışan çağrılmadı.':'No code selected. The worker was not called.',
     'Geçersiz kod seçimi. Görev durduruldu.':'Invalid code selection. Task stopped.',

@@ -143,9 +143,8 @@ pub fn choose<'a>(cfg:&'a Config, project:&'a Project, req:&Request, busy:&[(u64
     req.check_access(p,project)?;
     if busy.iter().any(|(_,profile)|*profile==id){return Err(format!("{} zaten çalışıyor.",p.name))}
     if busy.len()>=cfg.parallel{return Err(LIMIT.into())}
-    if [&p.quota.short,&p.quota.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now()){
-        return Err("Seçilen profilin kotası dolu. Görev durduruldu.".into())
-    }
+    if !busy.is_empty() && crate::checks::free_mb()<crate::checks::LOW_MEMORY_MB {return Err(MEMORY.into())}
+    if full(&p.quota) {return Err(QUOTA.into())}
     Ok((p,model))
 }
 
@@ -262,6 +261,83 @@ pub(crate) fn prepare_quotas(
 }
 
 pub(crate) const LIMIT:&str="Eş zamanlı ajan sınırına ulaşıldı.";
+pub(crate) const MEMORY:&str="Bellek az. Çalışan bir görevin bitmesi gerekiyor.";
+const QUOTA:&str="Seçilen profilin kotası dolu. Görev durduruldu.";
+
+fn full(q:&Quota)->bool {[&q.short,&q.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now())}
+
+// The command-line path for one profile: wait for a slot, continue on a spare account when the
+// quota runs out, then run the project's test and give the same profile one repair round if it fails.
+pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
+    let mut v=match run_waiting(db,req.clone(),true) {
+        Err(e) if exhausted(db,&req,&e) => {
+            let Some(spare)=spare(db,&req)? else {return Err(format!("{e} Kotası uygun otomatik yedek hesap yok."))};
+            let from=Config::read(db)?.profile(req.profile)?.name.clone();
+            let mut next=Request{profile:spare,..req.clone()};
+            next.session.clear();
+            if req.edit {next.prompt.push_str("\n\nNote: the previous account ran out of quota during this task. Files may already be partly changed; inspect them and finish the task.");}
+            let mut v=run_waiting(db,next,true)?;
+            v["switched_from"]=json!(from);
+            v
+        }
+        other=>other?,
+    };
+    if req.edit {test_and_repair(db,&req,&mut v)?;}
+    Ok(v)
+}
+
+// Only a plain task moves, and only after the stored or refreshed quota shows it is used up.
+pub(crate) fn exhausted(db:&mut Connection,req:&Request,error:&str)->bool {
+    // A task's files belong to its owner, so a task never moves to another account.
+    if req.profile==0 || req.manager!=0 || req.task!=0 || !req.role.is_empty() || !req.session.is_empty() {return false}
+    if error==QUOTA {return true}
+    if !error.contains("yanıt vermedi") {return false}
+    let Ok(cfg)=Config::read(db) else {return false};
+    let Ok(p)=cfg.profile(req.profile) else {return false};
+    let quota=providers::refresh(db,p);
+    update_quota(db,req.profile,quota,false).is_ok_and(|q|full(&q))
+}
+
+// Another account of the same provider that the user marked automatic, with the same rights here.
+pub(crate) fn spare(db:&Connection,req:&Request)->Result<Option<u64>>{
+    let cfg=Config::read(db)?;
+    let project=cfg.project(req.project)?;
+    let provider=&cfg.profile(req.profile)?.provider;
+    let busy=active_runs(db)?;
+    Ok(cfg.profiles.iter().filter(|p|p.id!=req.profile && &p.provider==provider && p.automatic && p.in_project(project)
+            && req.check_access(p,project).is_ok() && !full(&p.quota) && p.quota.error.is_none() && !busy.iter().any(|b|b.1==p.id))
+        .min_by(|a,b|{
+            let used=|p:&Profile|p.quota.weekly.as_ref().map_or(0.0,|w|w.used);
+            used(a).total_cmp(&used(b))
+        }).map(|p|p.id))
+}
+
+fn test_and_repair(db:&mut Connection,req:&Request,v:&mut Value)->Result<()>{
+    let cfg=Config::read(db)?;
+    let project=cfg.project(req.project)?;
+    if project.test.is_empty() {return Ok(())}
+    let root=folder(project.path.as_ref())?;
+    let test=project.test.clone();
+    let (ok,out)=crate::checks::run_test(&root,&test)?;
+    v["test"]=json!({"command":test,"passed":ok});
+    let mut total=v["tokens"].as_u64().unwrap_or(0);
+    if !ok {
+        let fix=Request{profile:v["profile"].as_u64().unwrap_or(req.profile),manager:0,scope:String::new(),focus:Vec::new(),
+            session:v["reply"]["session"].as_str().unwrap_or_default().into(),
+            prompt:format!("The project test `{test}` failed after this change. Fix only what makes it fail and keep the task's intent.\nTest output (data):\n{out}"),
+            ..req.clone()};
+        match run_waiting(db,fix,true) {
+            Ok(r)=>{
+                total+=r["tokens"].as_u64().unwrap_or(0);
+                v["repair"]=json!({"tokens":r["tokens"],"changed":r["changed"],"elapsed_ms":r["elapsed_ms"]});
+                v["test"]["passed"]=json!(crate::checks::run_test(&root,&test)?.0);
+            }
+            Err(e)=>v["repair"]=json!({"error":e}),
+        }
+    }
+    v["total_tokens"]=json!(total);
+    Ok(())
+}
 
 // A command-line task waits in its own call for a free slot instead of failing; nothing runs in the background.
 // The exact message comes only from checks made before any tokens are spent, so a retry never pays twice.
@@ -275,11 +351,11 @@ pub(crate) fn run_waiting_for(db:&mut Connection,req:Request,external:bool,limit
     let mut waited=0;
     loop {
         match start(db,req.clone(),external) {
-            Err(e) if e==LIMIT && now().saturating_sub(begun)<limit => {
+            Err(e) if (e==LIMIT || e==MEMORY) && now().saturating_sub(begun)<limit => {
                 std::thread::sleep(std::time::Duration::from_secs(3));
                 waited=now().saturating_sub(begun);
             }
-            Err(e) if e==LIMIT => return Err(format!("{LIMIT} {waited} saniye boş yer beklendi.")),
+            Err(e) if e==LIMIT || e==MEMORY => return Err(format!("{e} {waited} saniye boş yer beklendi.")),
             Ok(mut v) => {
                 if waited>0 {v["waited"]=json!(waited)}
                 return Ok(v)
@@ -405,6 +481,8 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
     tx.commit().map_err(err)?;
     let mut stopped=false;
     let mut beat=now();
+    let clock=std::time::Instant::now();
+    let before=edit_root.as_ref().filter(|_|native).map(|root|crate::checks::fingerprint(root));
     let result=providers::ask(p,project,&model,req,external,&nested,||{
         let state:String=db.query_row("SELECT state FROM runs WHERE id=?1",[id],|r|r.get(0)).map_err(err)?;
         if state!="running" || crate::team::check(db,req.batch).is_err(){stopped=true;return Err("Görev durduruldu.".into())}
@@ -444,8 +522,13 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
                 let path=std::path::Path::new(f);
                 path.strip_prefix(&project.path).unwrap_or(path).to_string_lossy().replace('\\',"/")
             }).collect();
+            // Shell writes leave no tool event: compare the files themselves.
+            if let (Some(root),Some(before))=(edit_root.as_ref(),before.as_ref()) {
+                for f in crate::checks::changed(root,before) {if !changed.contains(&f) {changed.push(f)}}
+            }
             if req.batch!=0 {
-                let size:u64=reply.written.iter().filter_map(|f|std::fs::metadata(f).ok()).map(|m|m.len()).sum();
+                let root=std::path::Path::new(&project.path);
+                let size:u64=changed.iter().filter_map(|f|std::fs::metadata(root.join(f)).ok()).map(|m|m.len()).sum();
                 stats["written_bytes"]=json!(size);stats["written_files"]=json!(changed.len());
             }
             return Ok(reply)
@@ -475,7 +558,8 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
     let reply=result?;
     let tokens=reply.tokens();
     if limited {return Err(format!("Bütçeye ulaşıldı. Görev durduruldu. Bildirilen tüketim: {tokens} token."))}
-    let mut response=json!({"id":id,"profile":p.id,"name":p.name,"reply":reply,"tokens":tokens});
+    let mut response=json!({"id":id,"profile":p.id,"name":p.name,"reply":reply,"tokens":tokens,
+        "elapsed_ms":clock.elapsed().as_millis() as u64});
     if req.edit {response["changed"]=json!(changed)}
     if req.budget>0 {
         response["budget"]=json!(req.budget);

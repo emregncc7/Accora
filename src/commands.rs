@@ -46,7 +46,10 @@ pub const HELP:&str="Accora · yerel proje komutları
   accora status               Bu projedeki son işler
   accora stop <id>            Bu projedeki görevi durdur
 Mesaj yerine - ile standart girdiden okuyabilirsiniz.
-Eş zamanlı sınır doluysa run, edit, task run ve task verify en fazla 10 dakika boş yer bekler.
+Eş zamanlı sınır doluysa veya bellek azsa run, edit, task run ve task verify en fazla 10 dakika bekler.
+edit ve task run bittikten sonra projenin test komutu çalışır; kalırsa aynı profile tek onarım turu verilir.
+Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla devam eder (task run hariç).
+Bir yönetici ajan Accora'yı çağırıyorsa tek komut gönderip sonucu beklesin; status ile sürekli sorgulamasın.
 Komutları izin verilen proje klasöründen çalıştırın. Ağ çağrısı yalnızca görev gönderirken yapılır.";
 
 pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&'a [String]>{
@@ -149,7 +152,7 @@ pub fn cli(args:&[String])->Result<Value>{
                     return Ok(json!({"local":true,"reply":{"text":text}}))
                 }
             }
-            jobs::run_waiting(&mut db,req,true)
+            jobs::run_cli(&mut db,req)
         }
         "models" if args.len()<=2=>{
             let mut list=vec![];

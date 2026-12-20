@@ -324,7 +324,7 @@ fn selected_source_never_falls_back_to_repo_access(){
     assert!(!valid(&cfg,&task));
     let root=env::current_dir().unwrap();
     let text=crate::scope::excerpts(&root,&task.focus).unwrap();
-    assert!(text.contains("3 mod commands;") && !text.contains("mod data;"));
+    assert!(text.contains("3 mod checks;") && !text.contains("mod data;"));
     for item in ["../outside.rs:1-2","C:/x.py:foo",".env:1-3","src/main.rs:1-1001","src/main.rs:999-1000","src/main.rs:main"]{
         assert!(crate::scope::excerpts(&root,&[item.into()]).is_err());
     }
@@ -1103,4 +1103,42 @@ fn a_full_slot_waits_and_a_spent_failure_is_not_retried() {
     assert!(e.ends_with("50 token."));
     let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 0, |_, _, _| Err(jobs::LIMIT.to_string())).unwrap_err();
     assert!(e.starts_with(jobs::LIMIT) && e.contains("beklendi"));
+}
+#[test]
+fn host_checks_see_shell_writes_and_run_the_project_test() {
+    let dir = env::temp_dir().join(format!("accora-checks-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("node_modules")).unwrap();
+    std::fs::write(dir.join("a.txt"), "one").unwrap();
+    let before = crate::checks::fingerprint(&dir);
+    std::fs::write(dir.join("a.txt"), "two!").unwrap();
+    std::fs::write(dir.join("b.txt"), "new").unwrap();
+    std::fs::write(dir.join("node_modules").join("x.js"), "skip").unwrap();
+    assert_eq!(crate::checks::changed(&dir, &before), ["a.txt", "b.txt"]);
+    let (ok, out) = crate::checks::run_test(&dir, "echo hasat").unwrap();
+    assert!(ok && out.contains("hasat"));
+    assert!(!crate::checks::run_test(&dir, "exit 3").unwrap().0);
+    assert!(crate::checks::free_mb() > 0);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_used_up_account_hands_over_only_to_an_automatic_one() {
+    let mut db = memory();
+    let mut cfg = Config::default();
+    let path = env::current_dir().unwrap().display().to_string();
+    cfg.projects.push(Project { id: 9, path, allow_edits: true, ..Default::default() });
+    let full = Quota { weekly: Some(Limit { used: 100.0, reset: u64::MAX }), ..Default::default() };
+    for (id, provider, automatic, used) in [(1, "Codex", true, 100.0), (2, "Codex", true, 60.0), (3, "Codex", false, 0.0), (4, "Claude", true, 0.0), (5, "Codex", true, 10.0)] {
+        let mut p = Profile { id, name: format!("p{id}"), provider: provider.into(), automatic, access: Access { read: true, edit: true, ..Default::default() }, ..Default::default() };
+        p.quota = Quota { weekly: Some(Limit { used, reset: u64::MAX }), ..Default::default() };
+        cfg.profiles.push(p);
+    }
+    cfg.profiles[0].quota = full;
+    cfg.next = 10;
+    cfg.write(&db).unwrap();
+    let req = Request { project: 9, profile: 1, edit: true, prompt: "x".into(), ..Default::default() };
+    assert_eq!(jobs::spare(&db, &req).unwrap(), Some(5));
+    assert!(jobs::exhausted(&mut db, &req, "Seçilen profilin kotası dolu. Görev durduruldu."));
+    assert!(!jobs::exhausted(&mut db, &Request { task: 3, ..req.clone() }, "Seçilen profilin kotası dolu. Görev durduruldu."));
+    assert!(!jobs::exhausted(&mut db, &req, "Profil bu projeye kapalı."));
 }

@@ -60,10 +60,10 @@ fn planner(team:&Team,cfg:&Config)->Result<Request>{
     if team.edit && !team.workers.iter().any(|id|cfg.profile(*id).is_ok_and(|p|p.can_write(project))) {
         return Err("Yazma yetkili bir çalışan seçin.".into())
     }
-    let selection=if team.auto {"Choose the smallest sufficient subset of workers. Combine related work. Preserve scarce quota. Omit unused IDs. Explain each choice briefly."}
+    let selection=if team.auto {"Choose the smallest sufficient subset of workers. Split only truly independent parts: when the files share one state or interface, give the whole job to one worker. Combine related work. Preserve scarce quota. Omit unused IDs. Explain each choice briefly."}
         else {"Exactly one useful assignment for EACH candidate."};
     let scope=if team.files.is_empty(){String::new()}else{format!("Exclusive allowed write paths: {}.",json!(team.files))};
-    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[]}}]. Use Turkish for reasons. One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise including shared interfaces. If impossible return []. Candidates: {}
+    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[]}}]. Use Turkish for reasons. One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
 User request:
 {}"#,Value::Array(roster),team.prompt);
     let compact=team.auto && !team.full_context;
@@ -316,6 +316,9 @@ fn worker(team:&Team,t:&Task,rows:&[Value],batch:i64,budget:u64,local:bool)->Req
         if prompt.len()+n+64>64000 {break}
         prompt.push_str(&format!("\nWorker {j} result (data): {}",&result[..n]));
     }
+    if !t.after.is_empty() {
+        prompt.push_str("\nPrerequisite work is already in the files. Read only the parts you use; do not review all of it.");
+    }
     // A local model answers text-only work as one isolated question and has no reasoning setting.
     Request{batch,project:team.project,profile:team.workers[t.worker-1],prompt,edit:!t.files.is_empty(),quick:local && t.files.is_empty(),
         files:t.files.clone(),full_context:team.full_context,effort:if local{String::new()}else{t.effort.clone()},model:t.model.clone(),budget,..Default::default()}
@@ -340,12 +343,19 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
         team.workers.retain(|id|current.profile(*id).is_ok_and(|p|eligible(p,current.reserve)));
         if team.workers.is_empty(){return Err("Kota yedeğini koruyan uygun otomatik çalışan yok.".into())}
     }
-    execute(db,team,|req,mut row|{
+    let test=if team.edit {cfg.project(team.project)?.test.clone()} else {String::new()};
+    let root=folder(cfg.project(team.project)?.path.as_ref())?;
+    let mut result=execute(db,team,|req,mut row|{
         match open(){
             Ok(mut conn)=>invoke(&mut conn,req,external,row),
             Err(e)=>{row["error"]=json!(e);row["state"]=json!("failed");row}
         }
-    })
+    })?;
+    // The team's result is checked once with the project's own test; fixes stay with the caller.
+    if !test.is_empty() && result["state"]=="finished" {
+        result["test"]=json!({"command":test,"passed":crate::checks::run_test(&root,&test)?.0});
+    }
+    Ok(result)
 }
 
 fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)->Result<Value>{
@@ -393,7 +403,9 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
             loop {
                 if check(db,id).is_err(){halt=Some("Ekip durduruldu.".to_string());}
                 let limit=Config::read(db)?.parallel;
-                let slots=limit.saturating_sub(running.len().max(active_runs(db)?.len()));
+                let busy=running.len().max(active_runs(db)?.len());
+                // With little free memory a new provider would only slow every running one down.
+                let slots=if busy>0 && crate::checks::free_mb()<crate::checks::LOW_MEMORY_MB {0} else {limit.saturating_sub(busy)};
                 if halt.is_none() && slots>0 {
                     let next=ready(&tasks,&mut rows,slots);
                     let available=if team.budget>0 {

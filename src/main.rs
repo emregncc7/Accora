@@ -1,5 +1,6 @@
 #![windows_subsystem = "windows"]
 
+mod checks;
 mod commands;
 mod data;
 mod deepseek;
