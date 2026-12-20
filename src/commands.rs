@@ -50,6 +50,7 @@ Eş zamanlı sınır doluysa veya bellek azsa run, edit, task run ve task verify
 edit ve task run bittikten sonra projenin test komutu çalışır; kalırsa aynı profile tek onarım turu verilir.
 Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla devam eder (task run hariç).
 Bir yönetici ajan Accora'yı çağırıyorsa tek komut gönderip sonucu beklesin; status ile sürekli sorgulamasın.
+status çalışan iş için geçen süreyi (elapsed_s) ve o ana kadar yazılan dosyaları (written_files) gösterir.
 Komutları izin verilen proje klasöründen çalıştırın. Ağ çağrısı yalnızca görev gönderirken yapılır.";
 
 pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&'a [String]>{

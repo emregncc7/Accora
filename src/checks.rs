@@ -31,6 +31,15 @@ pub fn changed(root:&Path,before:&Prints)->Vec<String> {
     list
 }
 
+/// Files written since a time, so a running task shows whether it is getting anywhere.
+pub fn written_since(root:&Path,since:u64)->Vec<String> {
+    let since=SystemTime::UNIX_EPOCH+Duration::from_secs(since);
+    let mut list:Vec<String>=fingerprint(root).into_iter().filter(|(_,(_,t))|*t>=since)
+        .map(|(p,_)|p.strip_prefix(root).unwrap_or(&p).to_string_lossy().replace('\\',"/")).collect();
+    list.sort();
+    list
+}
+
 // The project's test command, already limited to one plain command line. Returns success and the output tail.
 pub fn run_test(root:&Path,test:&str)->Result<(bool,String)> {
     // Closing the job ends the whole test tree, so leftover children cannot hold the pipes open.

@@ -10,7 +10,19 @@ pub fn status(db:&Connection, project:u64)->Result<Value>{
         "id":r.get::<_,u64>(0)?,"project":r.get::<_,u64>(1)?,"profile":r.get::<_,u64>(2)?,
         "state":r.get::<_,String>(3)?,"started":r.get::<_,u64>(4)?
     }))).map_err(err)?;
-    Ok(Value::Array(rows.collect::<rusqlite::Result<_>>().map_err(err)?))
+    let mut rows:Vec<Value>=rows.collect::<rusqlite::Result<_>>().map_err(err)?;
+    // A running task shows its age and the files written so far: no files after many minutes means it is stuck or too large.
+    let cfg=Config::read(db)?;
+    for r in rows.iter_mut().filter(|r|r["state"]=="running") {
+        let started=r["started"].as_u64().unwrap_or(0);
+        r["elapsed_s"]=json!(now().saturating_sub(started));
+        if let Ok(q)=cfg.project(r["project"].as_u64().unwrap_or(0)) {
+            let written=crate::checks::written_since(std::path::Path::new(&q.path),started);
+            r["written_files"]=json!(written.len());
+            r["written"]=json!(written.into_iter().take(20).collect::<Vec<_>>());
+        }
+    }
+    Ok(Value::Array(rows))
 }
 
 pub fn cancel(db:&Connection, project:u64,id:u64)->Result<Value>{

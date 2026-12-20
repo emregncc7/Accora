@@ -1151,3 +1151,13 @@ fn the_answering_model_is_recorded() {
     assert_eq!(r.model, "claude-y");
     assert_eq!(serde_json::to_value(&r).unwrap()["model"], "claude-y");
 }
+#[test]
+fn a_running_task_shows_the_files_written_so_far() {
+    let dir = env::temp_dir().join(format!("accora-written-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let start = crate::data::now();
+    assert!(crate::checks::written_since(&dir, start).is_empty());
+    std::fs::write(dir.join("main.rs"), "fn main(){}").unwrap();
+    assert_eq!(crate::checks::written_since(&dir, start), ["main.rs"]);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
