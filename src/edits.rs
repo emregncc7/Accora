@@ -57,7 +57,7 @@ pub(crate) fn checked_path(root:&Path, name:&str, guards:&mut Vec<File>, purpose
         }
     }
     if !path.starts_with(root) || !(matches!(purpose,Purpose::Directory) || crate::scope::source(&path) ||
-        matches!(path.extension().and_then(|s|s.to_str()),Some("css"|"scss"|"html"|"md"|"txt"|"svelte"|"mjs"|"cjs"|"dart"|"tsx"|"hpp"|"json"|"yaml"|"yml"|"toml"|"xml"|"rsx"|"glsl"|"shader"|"hlsl"))) {
+        matches!(path.extension().and_then(|s|s.to_str()),Some("css"|"scss"|"html"|"svg"|"md"|"txt"|"svelte"|"mjs"|"cjs"|"dart"|"tsx"|"hpp"|"json"|"yaml"|"yml"|"toml"|"xml"|"rsx"|"glsl"|"shader"|"hlsl"))) {
         return Err(INVALID.into())
     }
     Ok(path)
