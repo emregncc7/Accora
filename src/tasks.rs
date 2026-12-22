@@ -48,7 +48,7 @@ pub fn create(db:&Connection,project:&Project,t:New)->Result<u64>{
         return Err("1–12 kabul kriteri girin, her biri en çok 300 karakter.".into())
     }
     if t.files.is_empty() || t.files.len()>24 {return Err("Görevin yazacağı 1–24 dosyayı --file ile verin.".into())}
-    crate::edits::validate_files(&folder(project.path.as_ref())?,&t.files)?;
+    crate::edits::validate_files(&folder(project.path.as_ref())?,&t.files,project.wide)?;
     if !t.effort.is_empty() && !EFFORTS.contains(&t.effort.as_str()) {return Err("Geçersiz effort.".into())}
     crate::providers::validate_model(&t.model)?;
     let criteria:Vec<Criterion>=t.criteria.iter().map(|c|Criterion{text:c.trim().into(),..Default::default()}).collect();

@@ -40,6 +40,18 @@ pub fn written_since(root:&Path,since:u64)->Vec<String> {
     list
 }
 
+// A long package install writes only into folders that are left out above.
+pub fn installed_since(root:&Path,since:u64)->bool {
+    let since=SystemTime::UNIX_EPOCH+Duration::from_secs(since);
+    [".venv",".venv/Lib/site-packages","node_modules","target"].iter()
+        .any(|d|root.join(d).metadata().and_then(|m|m.modified()).is_ok_and(|t|t>=since))
+}
+
+// Did the test fail before the work? A project without any code yet is new, not broken.
+pub fn broken_before(root:&Path,test:&str)->Result<bool> {
+    Ok(!test.is_empty() && fingerprint(root).keys().any(|p|crate::scope::source(p)) && !run_test(root,test)?.0)
+}
+
 // The project's test command, already limited to one plain command line. Returns success and the output tail.
 pub fn run_test(root:&Path,test:&str)->Result<(bool,String)> {
     // Closing the job ends the whole test tree, so leftover children cannot hold the pipes open.

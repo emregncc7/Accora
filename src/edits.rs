@@ -63,6 +63,28 @@ pub(crate) fn checked_path(root:&Path, name:&str, guards:&mut Vec<File>, purpose
     Ok(path)
 }
 
+// A target for a worker that writes itself in a project with wide authority: any project file, also in a
+// folder that does not exist yet, but no secrets, agent instructions, Git data or links out of the project.
+pub(crate) fn wide_path(root:&Path,name:&str)->Result<PathBuf>{
+    let bad=||format!("{INVALID} ({name})");
+    if name.is_empty() || name.len()>512 {return Err(INVALID.into())}
+    let mut path=root.to_owned();
+    for part in name.split(['/','\\']) {
+        let lower=part.to_lowercase();
+        let base=lower.split('.').next().unwrap_or("").trim_end();
+        if part.is_empty() || part.ends_with([' ','.']) || part.contains([':','*','?','<','>','"','|','~','(',')','[',']','{','}'])
+            || part.contains(char::is_control) || lower==".git" || lower.starts_with(".env")
+            || ["id_rsa","id_ed25519","secrets","credentials"].iter().any(|s|lower.starts_with(s))
+            || [".pem",".key",".pfx"].iter().any(|s|lower.ends_with(s))
+            || matches!(base,"aux"|"nul"|"con"|"prn"|"clock$"|"conin$"|"conout$"|"agents"|"claude"|"gemini")
+            || (base.starts_with("com") || base.starts_with("lpt")) && base.chars().count()==4 && base.chars().nth(3).is_some_and(char::is_numeric)
+        {return Err(bad())}
+        path.push(part);
+        if path.symlink_metadata().is_ok_and(|m|m.file_attributes() & REPARSE!=0) {return Err(bad())}
+    }
+    Ok(path)
+}
+
 // Rust's Windows MetadataExt::number_of_links is unstable.
 fn single_link(file:&File)->bool {
     #[repr(C)]
@@ -129,8 +151,9 @@ fn write(file:&mut File,text:&str)->std::io::Result<()>{
     file.set_len(text.len() as u64)
 }
 
-pub fn validate_files(root:&Path,files:&[String])->Result<()> {
+pub fn validate_files(root:&Path,files:&[String],wide:bool)->Result<()> {
     for file in files {
+        if wide {wide_path(root,file)?;continue}
         if file.len()>512 {return Err(INVALID.into())}
         checked_path(root,file,&mut Vec::new(),Purpose::Edit)?;
     }

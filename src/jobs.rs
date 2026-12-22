@@ -288,7 +288,7 @@ pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
     let broken=req.edit && {
         let cfg=Config::read(db)?;
         let project=cfg.project(req.project)?;
-        !project.test.is_empty() && !crate::checks::run_test(&folder(project.path.as_ref())?,&project.test)?.0
+        crate::checks::broken_before(&folder(project.path.as_ref())?,&project.test)?
     };
     let mut v=match run_waiting(db,req.clone(),true) {
         Err(e) if exhausted(db,&req,&e) => {
@@ -482,19 +482,21 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
     let busy=active_runs(&tx)?;
     let (p,model)=choose(&cfg,project,req,&busy)?;
     if req.batch!=0 && !p.access.read {return Err("Profilin okuma izni kapalı.".into())}
+    let native=providers::native(p,project,req);
+    let wide=native && project.wide;
     let edit_root=if req.edit {
         let root=folder(project.path.as_ref())?;
-        crate::edits::validate_files(&root,&req.files)?;
+        crate::edits::validate_files(&root,&req.files,wide)?;
         req.check_budget(crate::edits::prompt(p.rights(project),req).len())?;
         Some(root)
     }else{None};
     if req.edit {crate::tasks::check_owner(&tx,project.id,&req.files,p.id,req.task)?;}
-    let native=providers::native(p,project,req);
     let nested:Vec<_>=edit_root.as_ref().map(|root|cfg.projects.iter().filter(|q|q.id!=project.id)
         .filter_map(|q|folder(q.path.as_ref()).ok()).filter(|d|d.starts_with(root)).collect()).unwrap_or_default();
     if let Some(root)=edit_root.as_ref().filter(|_|native) {
         for file in &req.files {
-            let path=crate::edits::checked_path(root,file,&mut Vec::new(),crate::edits::Purpose::Edit)?;
+            let path=if wide {crate::edits::wide_path(root,file)?}
+                else {crate::edits::checked_path(root,file,&mut Vec::new(),crate::edits::Purpose::Edit)?};
             if crate::edits::in_nested_project(&path,&nested) {return Err("Dosya görev kapsamının dışında.".into())}
             // Native write tools can create a missing target. Without create rights, targets must exist.
             if !p.rights(project).create {crate::edits::open_source(&path,false)?;}
@@ -528,7 +530,7 @@ pub(crate) fn measured(db:&mut Connection,req:&Request,external:bool,worker:Opti
         // An edit that has written nothing for this long is stuck or far too large: stop it instead of waiting.
         if let Some(root)=edit_root.as_ref().filter(|_|native && now().saturating_sub(start)>=STALL && now().saturating_sub(looked)>=60) {
             looked=now();
-            if crate::checks::written_since(root,start).is_empty() {return Err(STALLED.into())}
+            if crate::checks::written_since(root,start).is_empty() && !crate::checks::installed_since(root,start) {return Err(STALLED.into())}
         }
         Ok(())
     });
