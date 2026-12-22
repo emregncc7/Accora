@@ -271,9 +271,12 @@ pub fn interactive(p:&Profile, project:Option<&Project>,model:&str)->Result<()> 
 
 // Models a team manager may pick for a worker. Claude takes its own aliases; Codex lists what
 // this account offers in its local cache. Gemini keeps the profile default.
+// Claude Code moves its "opus" alias to a new version late, so Accora names the current one itself.
+pub(crate) const OPUS:&str="claude-opus-5-6";
+
 pub(crate) fn model_menu(p:&Profile)->Vec<String> {
     match p.provider.as_str() {
-        "Claude"=>["fable","opus","sonnet","haiku"].map(String::from).to_vec(),
+        "Claude"=>["fable",OPUS,"sonnet","haiku"].map(String::from).to_vec(),
         "Codex"=>p.home().ok().and_then(|h|fs::read(h.join("models_cache.json")).ok())
             .and_then(|b|serde_json::from_slice::<Value>(&b).ok())
             .and_then(|v|v["models"].as_array().map(|m|m.iter()
@@ -303,7 +306,7 @@ pub(crate) fn validate_model(model:&str)->Result<()> {
 
 fn set_model(cmd:&mut Command, model:&str)->Result<()> {
     validate_model(model)?;
-    if !model.is_empty() {cmd.args(["--model",model]);}
+    if !model.is_empty() {cmd.args(["--model",if model=="opus" {OPUS} else {model}]);}
     Ok(())
 }
 

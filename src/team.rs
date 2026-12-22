@@ -103,6 +103,7 @@ fn plan(raw:&str,team:&Team,cfg:&Config)->Result<Vec<Task>>{
         t.after.sort_unstable();
         t.after.dedup();
         let p=cfg.profile(team.workers[t.worker-1])?;
+        if t.model=="opus" && p.provider=="Claude" {t.model=providers::OPUS.into();}
         if !t.model.is_empty() && !providers::model_menu(p).contains(&t.model) {
             return Err("Yönetici çalışana listede olmayan bir model seçti. Çalışanlar başlatılmadı.".into())
         }
@@ -744,7 +745,7 @@ mod tests {
         // Worker 2 is a Claude profile, worker 1 a Gemini profile without a model menu.
         let pick=|w:usize,m:&str|format!(r#"[{{"worker":{w},"task":"read","model":"{m}"}}]"#);
         team.edit=false;team.files.clear();
-        assert!(plan(&pick(2,"opus"),&team,&cfg).is_ok());
+        for m in ["opus","claude-opus-5-6"] {assert_eq!(plan(&pick(2,m),&team,&cfg).unwrap()[0].model,"claude-opus-5-6");}
         assert!(plan(&pick(2,"fable"),&team,&cfg).is_ok());
         for (w,m) in [(2,"gpt-6-sol"),(2,"--opus"),(1,"opus")] {assert!(plan(&pick(w,m),&team,&cfg).is_err(),"{w} {m}");}
     }
