@@ -26,24 +26,6 @@ extern "system" {
     fn CreateJobObjectW(attrs: RawHandle, name: *const u16) -> RawHandle;
     fn SetInformationJobObject(job: RawHandle, class: u32, info: *const Limits, size: u32) -> i32;
     fn AssignProcessToJobObject(job: RawHandle, process: RawHandle) -> i32;
-    fn QueryInformationJobObject(job:RawHandle,class:u32,info:RawHandle,size:u32,len:*mut u32)->i32;
-}
-
-// Windows JobObjectBasicAndIoAccountingInformation and JobObjectExtendedLimitInformation.
-// Transfers include pipes and devices. The memory counter is peak committed bytes.
-pub fn usage(job:&OwnedHandle)->Option<serde_json::Value>{
-    #[repr(C)]
-    #[derive(Default)]
-    struct Accounting { times:[i64;4], counts:[u32;4], io:[u64;6] }
-    let mut a=Accounting::default();
-    let mut limits=Limits::default();
-    // SAFETY: Both fixed-size output buffers follow the WinNT.h layout for the given classes.
-    unsafe {
-        if QueryInformationJobObject(job.as_raw_handle(),8,ptr::addr_of_mut!(a).cast(),mem::size_of::<Accounting>() as u32,ptr::null_mut())==0 ||
-            QueryInformationJobObject(job.as_raw_handle(),9,ptr::addr_of_mut!(limits).cast(),mem::size_of::<Limits>() as u32,ptr::null_mut())==0 {return None}
-    }
-    Some(serde_json::json!({"cpu_ms":(a.times[0]+a.times[1])/10000,"peak_commit":limits.memory[3],
-        "io_read":a.io[3],"io_write":a.io[4]}))
 }
 
 /// Keep the returned owner alive until the task completes. Closing it ends the job.

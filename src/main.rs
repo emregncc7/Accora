@@ -1,5 +1,3 @@
-#![windows_subsystem = "windows"]
-
 mod checks;
 mod commands;
 mod data;
@@ -11,9 +9,7 @@ mod process;
 mod registration;
 mod providers;
 mod reader;
-mod scope;
-mod tasks;
-mod team;
+mod skill;
 
 #[cfg(test)]
 mod tests;
@@ -33,26 +29,20 @@ fn main() {
         return
     }
     if !args.is_empty() {
-        #[link(name="kernel32")]
-        extern "system" { fn AttachConsole(id:u32)->i32; }
-        // Attach only for the command-line entry point. Inherited pipes are preserved.
-        unsafe { AttachConsole(u32::MAX); }
         match args[0].as_str(){
             "--help"|"-h"|"help"=>println!("{}",commands::HELP),
             "--version"|"-V"=>println!("Accora {}",env!("CARGO_PKG_VERSION")),
-            "--text" if args.get(1).is_none_or(|s|!matches!(s.as_str(),"run"|"quick"|"role"|"ask"|"manage"))=>{
-                eprintln!("{}",commands::HELP);
-                std::process::exit(1)
-            }
-            _=>match commands::cli(if args[0]=="--text"{&args[1..]}else{&args}){
-                Ok(v) if args[0]=="--text"=>println!("{}",v["reply"]["text"].as_str().unwrap_or_default().trim()),
-                Ok(Value::String(text))=>println!("{text}"),
+            _=>match commands::cli(&args){
                 Ok(v)=>println!("{v}"),
                 Err(message)=>{eprintln!("{}",serde_json::json!({"error":message}));std::process::exit(1)}
             }
         }
         return
     }
+    // A console program, so that shells wait for a command and get its result. The window needs no console.
+    #[link(name="kernel32")]
+    extern "system" { fn FreeConsole()->i32; }
+    unsafe { FreeConsole(); }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![request])
         .run(tauri::generate_context!())

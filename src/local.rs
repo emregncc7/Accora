@@ -21,11 +21,6 @@ fn loaded(v:&Value,wanted:&str)->Result<String>{
     ids.find(|id|*id==wanted).map(str::to_owned).ok_or_else(||NOT_LOADED.into())
 }
 
-/// Whether LM Studio answers and has a language model loaded; never loads one.
-pub fn ready()->bool {
-    curl(String::new(),"=http",MODELS,"5",FAILED,||Ok(())).and_then(|v|loaded(&v,"")).is_ok()
-}
-
 fn response(v:&Value)->Result<Reply>{
     let choice=&v["choices"][0];
     let text=choice["message"]["content"].as_str().map(str::trim).unwrap_or("");
@@ -40,10 +35,9 @@ fn response(v:&Value)->Result<Reply>{
 }
 
 // A local model thinks before it answers, so both limits leave room for that.
-pub fn ask(model:&str,prompt:&str,budget:u64,edit:bool,mut check:impl FnMut()->Result<()>)->Result<Reply>{
+pub fn ask(model:&str,prompt:&str,edit:bool,mut check:impl FnMut()->Result<()>)->Result<Reply>{
     let model=loaded(&curl(String::new(),"=http",MODELS,"20",FAILED,&mut check)?,model)?;
-    let limit=if edit{16384}else{4096};
-    let cap=if budget==0{limit}else{budget.saturating_sub(prompt.len() as u64).clamp(1,limit)};
+    let cap=if edit{16384}else{4096};
     let body=json!({"model":model,"messages":[{"role":"user","content":prompt}],"max_tokens":cap,"stream":false});
     response(&curl(json_body(Some(&body))?,"=http",CHAT,if edit{"1800"}else{"600"},FAILED,check)?)
 }

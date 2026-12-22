@@ -29,6 +29,14 @@ const OPEN_REPARSE:u32=0x00200000;
 const BACKUP_SEMANTICS:u32=0x02000000;
 const MAX:usize=2*1024*1024;
 
+fn source(path:&Path)->bool {
+    matches!(path.extension().and_then(|s|s.to_str()),Some("py"|"rs"|"go"|"js"|"ts"|"jsx"|"tsx"|"java"|"cs"|"cpp"|"c"|"h"|"php"|"rb"|"vue"|"swift"|"kt"|"sql"))
+}
+
+fn skip(name:&str)->bool {
+    name.starts_with('.') || matches!(name,"node_modules"|"venv"|"__pycache__"|"vendor"|"target"|"build"|"dist"|"out"|"coverage"|"artifacts"|"data"|"generated"|"cache"|"secrets"|"credentials")
+}
+
 pub(crate) enum Purpose { Read, Directory, Edit }
 
 pub(crate) fn checked_path(root:&Path, name:&str, guards:&mut Vec<File>, purpose:Purpose)->Result<PathBuf>{
@@ -40,7 +48,7 @@ pub(crate) fn checked_path(root:&Path, name:&str, guards:&mut Vec<File>, purpose
         let lower=part.to_lowercase();
         let base=lower.split('.').next().unwrap_or("").trim_end();
         if part.is_empty() || part.ends_with([' ','.']) || part.contains([':', '*', '?', '<', '>', '"','|','~'])
-            || part.contains(char::is_control) || crate::scope::skip(&lower)
+            || part.contains(char::is_control) || skip(&lower)
             || matches!(base,"aux"|"nul"|"con"|"prn"|"clock$"|"conin$"|"conout$"|"credentials"|"secrets"|"agents"|"claude"|"gemini")
             || lower.starts_with("id_rsa") || lower.starts_with("id_ed25519")
             || matches!(purpose,Purpose::Edit) && matches!(lower.as_str(),"package.json"|"package-lock.json"|"composer.json"|"cargo.toml"|"pyproject.toml"|"requirements.txt"|"pnpm-lock.yaml"|"build.rs")
@@ -56,7 +64,7 @@ pub(crate) fn checked_path(root:&Path, name:&str, guards:&mut Vec<File>, purpose
             guards.push(dir);
         }
     }
-    if !path.starts_with(root) || !(matches!(purpose,Purpose::Directory) || crate::scope::source(&path) ||
+    if !path.starts_with(root) || !(matches!(purpose,Purpose::Directory) || source(&path) ||
         matches!(path.extension().and_then(|s|s.to_str()),Some("css"|"scss"|"html"|"svg"|"md"|"txt"|"svelte"|"mjs"|"cjs"|"dart"|"tsx"|"hpp"|"json"|"yaml"|"yml"|"toml"|"xml"|"rsx"|"glsl"|"shader"|"hlsl"))) {
         return Err(INVALID.into())
     }
@@ -160,12 +168,7 @@ pub fn validate_files(root:&Path,files:&[String],wide:bool)->Result<()> {
     Ok(())
 }
 
-#[cfg(test)]
 pub fn apply_scoped(root:&Path,access:Access,answer:&str,allowed:&[String],nested:&[PathBuf])->Result<Vec<String>> {
-    apply_measured(root,access,answer,allowed,nested).map(|v|v.0)
-}
-
-pub fn apply_measured(root:&Path,access:Access,answer:&str,allowed:&[String],nested:&[PathBuf])->Result<(Vec<String>,usize)> {
     if !access.read || answer.len()>MAX {return Err(INVALID.into())}
     let body=answer.trim();
     let body=body.strip_prefix("```json").or_else(||body.strip_prefix("```")).and_then(|s|s.strip_suffix("```")).unwrap_or(body);
@@ -231,5 +234,5 @@ pub fn apply_measured(root:&Path,access:Access,answer:&str,allowed:&[String],nes
             return Err(if restored {err(e)}else{"Yazma geri alınamadı. Dosyaları kontrol edin.".into()})
         }
     }
-    Ok((names,files.iter().map(|f|f.after.len()).sum()))
+    Ok(names)
 }

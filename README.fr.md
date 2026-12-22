@@ -5,9 +5,19 @@
 ![Accora](docs/accora.svg)
 
 <h1 align="center">Accora</h1>
-<p align="center"><strong>Choisissez le compte d’IA adapté à chaque projet.</strong></p>
+Sous Windows, Accora conserve vos comptes Codex, Claude, Gemini, LM Studio et DeepSeek dans des profils distincts et affiche leurs limites d’utilisation.
 
-Accora regroupe vos comptes personnels et professionnels sur un PC Windows. Choisissez un profil par son nom, attribuez-le à un rôle ou laissez Accora sélectionner un compte selon les quotas disponibles. L’aperçu permet de découvrir 12 profils fictifs sans vous connecter.
+## Fonctionnement
+
+1. Ajoutez vos profils et connectez-vous.
+2. Sur la page d’accueil, cliquez une fois sur **Présenter à Claude et Codex**. Accora ajoute une courte notice au dossier `skills` de chaque application installée et active les commandes locales.
+3. Dans une nouvelle conversation avec Claude Desktop ou Codex Desktop, écrivez « Utilise les profils d’Accora ». L’application confie aux comptes les modifications de fichiers via `accora edit` et les demandes en lecture seule via `accora run`. La première commande dans un nouveau dossier ouvre une fenêtre d’autorisation.
+
+Plusieurs comptes peuvent travailler en parallèle sur des fichiers différents. Si un compte épuise son quota, un autre compte du même fournisseur reprend le travail là où il s’est arrêté, à condition de disposer d’un quota suffisant et d’être autorisé à prendre le relais.
+
+## Consommation de ressources
+
+Au repos, sept processus, dont WebView2, ont utilisé environ 177 Mo de mémoire privée, dont 5 à 9 Mo pour Accora. Un appel distinct en ligne de commande a utilisé environ 9 Mo.
 
 ## Prise en main
 
@@ -23,32 +33,27 @@ Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 
 ## Comptes et outils
 
+Installez les outils nécessaires, ajoutez-les au `PATH` et relancez Accora.
+
 | Fournisseur | Outil local | Fonctions |
 | --- | --- | --- |
 | Codex | `codex.exe` | Quotas, analyse et modification sur autorisation explicite |
-| Claude | `claude.exe` | Quotas, analyse et gestionnaire facultatif |
+| Claude | `claude.exe` | Quotas, analyse et modification sur autorisation explicite |
 | Gemini | `agy.exe` | Une session Google locale partagée, quotas et analyse |
-| DeepSeek | Windows `curl.exe` | API payante, solde et questions directes en texte |
+| LM Studio | `127.0.0.1:1234` | Serveur local avec un modèle chargé |
+| DeepSeek | Windows `curl.exe` | API payante, solde et modification des fichiers indiqués |
+| Git | `git.exe` | Facultatif pour le clonage |
 
-Dans **Autorisations du profil**, choisissez la lecture, la modification, la création et le terminal séparément. Activez aussi **Écrire des fichiers** pour le projet. Claude, Gemini et Codex écrivent uniquement via **Appliquer aux fichiers**, `edit` ou `manage --edit`. Utilisez `--file` pour limiter les chemins modifiables.
+Associez une [clé API](https://platform.deepseek.com/) à votre profil DeepSeek pour cette session. Le chat gratuit ne couvre pas les [frais d’API](https://api-docs.deepseek.com/quick_start/pricing/). Lors des modifications, le contenu intégral des fichiers indiqués est transmis.
 
-Accora n’installe aucun outil. La sélection automatique exige des mesures récentes des quotas sur cinq heures et sur une semaine. Un compte épinglé reste affecté à son rôle même si son quota est épuisé. Le mode Fast peut augmenter la consommation.
-
-Le vert indique une mesure des 15 dernières minutes, le jaune une mesure ancienne, le rouge un quota épuisé ou une erreur et le gris des données manquantes. Avant la tâche, Accora vérifie les mesures périmées des comptes concernés.
-
-Enregistrez un profil DeepSeek et associez une clé API pour cette session dans les détails. Le chat gratuit ne couvre pas [les frais de l’API](https://api-docs.deepseek.com/quick_start/pricing/). Confirmez chaque message payant. Seul le texte actuel est envoyé, sans fichier ni historique. Tests hors ligne uniquement.
-
-## Analyser du code
-
-> Vérifie comment la fonction de lecture des dates traite le 29 février. Signale les tests manquants sans modifier les fichiers.
-
-Choisissez un profil dans le terminal du projet. Un autre profil Claude peut servir de gestionnaire et sélectionner des extraits à partir des noms de fichiers et de symboles. Les deux profils consomment des tokens. Si vous connaissez déjà la fonction, délimitez manuellement le périmètre.
+Utilisez `--file` pour limiter l’écriture à certains fichiers. Cette option est obligatoire pour modifier des fichiers avec LM Studio.
 
 ## Confidentialité
 
-- Gardez le dossier `%LOCALAPPDATA%\Accora` privé. La base contient les chemins des projets et les données de consommation. Les outils des fournisseurs peuvent conserver des identifiants et un historique.
+- Gardez le dossier `%LOCALAPPDATA%\Accora` privé. La base contient les chemins des projets et les données de consommation. Les outils des fournisseurs peuvent conserver des identifiants et un historique. Accora ne stocke pas le texte des messages dans SQLite.
 - Accora n’envoie pas de télémétrie propre. La connexion, les quotas, les tâches d’IA et le clonage Git peuvent solliciter des services externes. Même en lecture seule, du code peut être transmis au fournisseur.
 - Les commandes locales sont désactivées par défaut. Si vous les autorisez, d’autres processus du même compte Windows pourront les utiliser depuis les dossiers approuvés.
+- Vérifiez l’accès des applications de bureau et les droits d’écriture dans les autorisations du projet. Le profil doit aussi pouvoir écrire. Les paramètres permettent d’accorder tous les droits aux nouveaux projets et profils, y compris l’exécution de commandes et l’installation de paquets. Avec tous les droits, les filtres de commandes ont leurs limites et Codex peut supprimer des fichiers du projet.
 
 ## Compiler les sources
 

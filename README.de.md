@@ -5,9 +5,19 @@
 ![Accora](docs/accora.svg)
 
 <h1 align="center">Accora</h1>
-<p align="center"><strong>Für jedes Projekt das passende KI-Konto auswählen.</strong></p>
+Accora verwaltet deine Konten für Codex, Claude, Gemini, LM Studio und DeepSeek unter Windows in getrennten Profilen und zeigt die Nutzungslimits an.
 
-Accora verwaltet private Konten und Teamkonten auf einem Windows-PC. Du kannst ein Profil direkt auswählen, einem Projekt zuweisen oder anhand aktueller Kontingente automatisch auswählen lassen. In der Vorschau kannst du 12 Beispielprofile ohne Anmeldung ausprobieren.
+## So funktioniert’s
+
+1. Füge deine Profile hinzu und melde dich an.
+2. Klicke auf der Startseite einmal auf **Claude und Codex vorstellen**. Accora legt im `skills`-Ordner jeder installierten App eine kurze Anleitung ab und aktiviert lokale Befehle.
+3. Schreibe in einem neuen Chat in Claude Desktop oder Codex Desktop „Verwende die Profile in Accora“. Die App überträgt den Konten Änderungen mit `accora edit` und reine Leseanfragen mit `accora run`. Beim ersten Befehl in einem neuen Ordner öffnet sich ein Fenster zur Freigabe.
+
+Mehrere Konten können gleichzeitig an verschiedenen Dateien arbeiten. Ist ein Kontingent erschöpft, setzt ein anderes Konto desselben Anbieters die Arbeit an derselben Stelle fort, sofern es noch Kontingent hat und die Übernahme erlaubt ist.
+
+## Ressourcenverbrauch
+
+Im Leerlauf belegten sieben Prozesse einschließlich WebView2 rund 177 MB privaten Speicher, davon Accora selbst 5–9 MB. Ein separater CLI-Aufruf benötigte etwa 9 MB.
 
 ## Erste Schritte
 
@@ -23,32 +33,27 @@ Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
 
 ## Konten und Werkzeuge
 
+Installiere die benötigten Programme, füge sie zum `PATH` hinzu und starte Accora neu.
+
 | Anbieter | Lokales Werkzeug | Umfang |
 | --- | --- | --- |
 | Codex | `codex.exe` | Kontingente, Codeprüfung und ausdrücklich erlaubte Bearbeitung |
-| Claude | `claude.exe` | Kontingente, Codeprüfung und optionale Aufgabenverteilung |
+| Claude | `claude.exe` | Kontingente, Codeprüfung und ausdrücklich erlaubte Bearbeitung |
 | Gemini | `agy.exe` | Eine gemeinsame lokale Google-Sitzung, Kontingente und Codeprüfung |
-| DeepSeek | Windows `curl.exe` | Kostenpflichtige API, Guthaben und direkte Textfragen |
+| LM Studio | `127.0.0.1:1234` | Lokaler Server mit geladenem Modell |
+| DeepSeek | Windows `curl.exe` | Kostenpflichtige API, Guthaben und Änderungen an angegebenen Dateien |
+| Git | `git.exe` | Optional zum Klonen |
 
-Unter **Profilrechte** kannst du Lesen, Bearbeiten, Erstellen und das separate Terminal einzeln freigeben. Aktiviere **Dateien schreiben** auch für das Projekt. Claude, Gemini und Codex schreiben nur bei **Auf Dateien anwenden**, `edit` oder `manage --edit`. Mit `--file` lässt sich das Schreiben auf einzelne Pfade beschränken.
+Verbinde dein DeepSeek-Profil für diese Sitzung mit einem [API-Schlüssel](https://platform.deepseek.com/). Der kostenlose Chat deckt die [API-Kosten](https://api-docs.deepseek.com/quick_start/pricing/) nicht ab. Bei Änderungen wird der vollständige Inhalt der angegebenen Dateien übertragen.
 
-Accora installiert keine Werkzeuge. Die automatische Auswahl erfordert aktuelle Werte für fünf Stunden und eine Woche. Bei einer festen Zuweisung wechselt Accora das Konto nicht. Der Fast-Modus kann den Verbrauch erhöhen.
-
-Grün zeigt eine Messung der letzten 15 Minuten, Gelb eine alte Messung, Rot ein volles Kontingent oder einen Fehler und Grau fehlende Daten. Vor einer Aufgabe prüft Accora veraltete Werte der beteiligten Konten.
-
-Speichere ein DeepSeek-Profil und verbinde in den Details einen API-Schlüssel für diese Sitzung. Der kostenlose Chat umfasst die [API-Kosten](https://api-docs.deepseek.com/quick_start/pricing/) nicht. Bestätige jede kostenpflichtige Nachricht. Übertragen wird nur der aktuelle Text ohne Dateien und Verlauf. Bisher nur offline getestet.
-
-## Code prüfen
-
-> Prüfe, wie die Datumsfunktion den 29. Februar verarbeitet. Nenne fehlende Tests, ohne Dateien zu ändern.
-
-Wähle im Projektterminal ein Profil für die Prüfung. Ein optionaler Claude-Manager sieht die Namen möglicher Dateien und Symbole und wählt passende Codeabschnitte aus. Beide Profile verbrauchen Tokens. Wenn du die Funktion schon kennst, kannst du den Umfang manuell festlegen.
+Mit `--file` begrenzt du den Schreibzugriff auf bestimmte Dateien. Bei Änderungen mit LM Studio ist die Option erforderlich.
 
 ## Datenschutz
 
-- Halte `%LOCALAPPDATA%\Accora` privat. Die Datenbank enthält unter anderem Projektpfade und Verbrauchswerte. Anbieter können Anmeldedaten und Verläufe speichern.
+- Halte `%LOCALAPPDATA%\Accora` privat. Die Datenbank enthält unter anderem Projektpfade und Verbrauchswerte. Anbieter können Anmeldedaten und Verläufe speichern. Accora speichert keine Nachrichtentexte in SQLite.
 - Accora sendet keine eigene Telemetrie. Bei Anmeldung, Kontingentabfragen, KI-Aufträgen und Git-Klonen können externe Dienste kontaktiert werden. Auch bei reinem Lesezugriff kann Code an einen Anbieter gehen.
 - Lokale Befehle sind anfangs deaktiviert. Nach der Freigabe können andere Prozesse desselben Windows-Kontos Befehle in freigegebenen Ordnern ausführen.
+- Prüfe den Desktop- und Schreibzugriff in den Projektberechtigungen. Auch das Profil braucht Schreibrechte. In den Einstellungen kannst du neuen Projekten und Profilen volle Rechte geben, einschließlich Befehlen und Paketinstallationen. Mit vollen Rechten haben die Befehlsfilter Grenzen, und Codex kann Projektdateien löschen.
 
 ## Selbst kompilieren
 

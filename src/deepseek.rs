@@ -109,10 +109,9 @@ fn response(v:&Value)->Result<Reply>{
 }
 
 // Text answers stay short. File edits need room for complete JSON changes.
-pub fn ask(id:u64,model:&str,prompt:&str,budget:u64,edit:bool,check:impl FnMut()->Result<()>)->Result<Reply>{
+pub fn ask(id:u64,model:&str,prompt:&str,edit:bool,check:impl FnMut()->Result<()>)->Result<Reply>{
     let model=match model {""=>"deepseek-flash","deepseek-flash"|"deepseek-v4-pro"=>model,_=>return Err("Geçersiz model kimliği.".into())};
-    let limit=if edit{8192}else{1024};
-    let cap=if budget==0{limit}else{budget.saturating_sub(prompt.len() as u64).clamp(1,limit)};
+    let cap=if edit{8192}else{1024};
     let body=json!({"model":model,"messages":[{"role":"user","content":prompt}],
         "thinking":{"type":"disabled"},"max_tokens":cap,"stream":false});
     response(&request(&key(id)?,Some(&body),check)?)
