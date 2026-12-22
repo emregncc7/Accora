@@ -28,10 +28,14 @@ struct Task {
     #[serde(default)] files:Vec<String>,
     // Ordered small steps for one worker; each ends in a state the project test can check.
     #[serde(default)] steps:Vec<String>,
+    // Only in a wide project without a test command: the check that the planner proposes.
+    #[serde(default)] test:String,
 }
 
 const MAX_STEPS:usize=20;
 const MAX_FILES:usize=80;
+
+fn finds_test(team:&Team,project:&Project)->bool{team.auto && team.edit && project.wide && project.test.is_empty()}
 
 fn planner(team:&Team,cfg:&Config)->Result<Request>{
     let project=cfg.project(team.project)?;
@@ -73,7 +77,8 @@ fn planner(team:&Team,cfg:&Config)->Result<Request>{
         else {"Exactly one useful assignment for EACH candidate."};
     let scope=if team.files.is_empty(){String::new()}else{format!("Exclusive allowed write paths: {}.",json!(team.files))};
     let installs=if project.wide {"Workers may run commands and install the packages that the user request allows. "}else{""};
-    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[],"steps":[]}}]. Use Turkish for reasons. Keep every unit small: about 10 minutes of work and a few files. When one worker has more than that, put it in steps: an ordered list of small self-contained steps, each leaving the project in a working, testable state; build new software from the smallest working version upward, one feature per step. Accora runs the project test after each step and sends a failure to the next step. Limits: {MAX_STEPS} steps and {MAX_FILES} files per worker, 6000 characters per task, 3000 per step; list the main files, not every generated one. {installs}One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
+    let test=if finds_test(team,project) {r#"This project has no test command yet. Add "test" to the first task: the one plain command line that checks the whole project from its root on Windows, such as ".venv\\Scripts\\python.exe -m pytest", "npm test" or ".\\build.cmd". No shell operators, no installs. For new software the first step must create what it needs and one real passing test. Leave "test" out when the request does not build software. "#}else{""};
+    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[],"steps":[]}}]. Use Turkish for reasons. Keep every unit small: about 10 minutes of work and a few files. When one worker has more than that, put it in steps: an ordered list of small self-contained steps, each leaving the project in a working, testable state; build new software from the smallest working version upward, one feature per step. Accora runs the project test after each step and sends a failure to the next step. Limits: {MAX_STEPS} steps and {MAX_FILES} files per worker, 6000 characters per task, 3000 per step; list the main files, not every generated one. {installs}{test}One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
 User request:
 {}"#,Value::Array(roster),team.prompt);
     let compact=team.auto && !team.full_context;
@@ -175,8 +180,9 @@ pub fn stop(db:&Connection,project:u64,id:i64)->Result<Value>{
 }
 
 pub fn report(db:&Connection,project:u64)->Result<Value>{
+    // A project test between two steps may take five minutes and sends no heartbeat.
     db.execute("UPDATE team_reports SET state='interrupted' WHERE project=?1 AND state IN ('running','stopping') AND heartbeat<?2",
-        params![project,now().saturating_sub(120)]).map_err(err)?;
+        params![project,now().saturating_sub(420)]).map_err(err)?;
     let record=db.query_row("SELECT id,state,report FROM team_reports WHERE project=?1",[project],
         |r|Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?,r.get::<_,String>(2)?))).optional().map_err(err)?;
     let Some((id,state,raw))=record else{return Ok(Value::Null)};
@@ -452,18 +458,35 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
     team.broken_test=crate::checks::broken_before(&root,&test)?;
     let broken=team.broken_test;
     team.installs=cfg.project(team.project)?.wide;
+    let project=team.project;
     let mut result=execute(db,team,|req,mut row|{
         match open(){
             Ok(mut conn)=>invoke(&mut conn,req,external,row),
             Err(e)=>{row["error"]=json!(e);row["state"]=json!("failed");row}
         }
     })?;
+    let found=result["found_test"].take();
+    let test=found["command"].as_str().map_or(test,String::from);
+    let broken=broken || found["broken"]==true;
     // The team's result is checked once with the project's own test; fixes stay with the caller.
     if !test.is_empty() && result["state"]=="finished" {
-        result["test"]=json!({"command":test,"passed":crate::checks::run_test(&root,&test)?.0});
+        let passed=crate::checks::run_test(&root,&test)?.0;
+        result["test"]=json!({"command":test,"passed":passed});
         if broken {result["test"]["broken_before"]=json!(true);}
+        if passed && found.is_object() {keep_test(db,project,&test)?;}
     }
     Ok(result)
+}
+
+// A found command is saved only after it passed, and never over one that the user wrote meanwhile.
+fn keep_test(db:&mut Connection,project:u64,test:&str)->Result<()>{
+    let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let mut cfg=Config::read(&tx)?;
+    if let Some(q)=cfg.projects.iter_mut().find(|q|q.id==project && q.wide && q.test.is_empty()) {
+        q.test=test.into();
+        cfg.write(&tx)?;
+    }
+    tx.commit().map_err(err)
 }
 
 fn can_plan(p:&Profile)->bool{matches!(p.provider.as_str(),"Claude"|"Codex"|"Gemini")}
@@ -473,7 +496,7 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let cfg=Config::read(&tx)?;
     let mut manager=planner(&team,&cfg)?;
-    let test=if team.edit && !team.broken_test {cfg.project(team.project)?.test.clone()} else {String::new()};
+    let mut test=if team.edit && !team.broken_test {cfg.project(team.project)?.test.clone()} else {String::new()};
     let root=folder(cfg.project(team.project)?.path.as_ref())?;
     let busy=active_runs(&tx)?;
     jobs::choose(&cfg,cfg.project(team.project)?,&manager,&busy)?;
@@ -528,6 +551,19 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
         }else {
             turn+=1;
             if turn==planners.len() {break}
+        }
+    }
+    // An unusable proposal is dropped: the work then runs without a test, as before.
+    let mut found=Value::Null;
+    if let (Ok(list),true)=(&mut tasks,finds_test(&team,cfg.project(team.project)?)) {
+        if let Some(cmd)=list.iter().map(|t|t.test.trim()).find(|c|planned_test(c)) {
+            // cmd.exe starts a program only from a path with backslashes.
+            let (program,args)=cmd.split_once(' ').unwrap_or((cmd,""));
+            let cmd=format!("{} {args}",program.replace('/',"\\")).trim_end().to_string();
+            let broken=crate::checks::broken_before(&root,&cmd).unwrap_or(true);
+            for t in list.iter_mut().filter(|t|!t.files.is_empty()) {t.task.push_str(&format!("\nAccora checks the project with `{cmd}`; it must pass."));}
+            found=json!({"command":cmd,"broken":broken});
+            if !broken {test=cmd;}
         }
     }
     let outcome=(||->Result<()>{
@@ -614,6 +650,7 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
     else {tx.execute("DELETE FROM team_reports WHERE id=?1",[id]).map_err(err)?;}
     tx.commit().map_err(err)?;
     if let Err(e)=outcome {result["error"]=json!(e);}
+    if found.is_object() {result["found_test"]=found;}
     Ok(result)
 }
 
@@ -667,7 +704,7 @@ mod tests {
         assert!(planner(&t,&cfg).is_err(),"a local model cannot plan");
         assert!(eligible(&cfg.profiles[2],0));
         let rows=vec![json!({});3];
-        let text=Task{worker:2,task:"x".into(),effort:"medium".into(),model:String::new(),reason:String::new(),after:vec![],files:vec![],steps:vec![]};
+        let text=Task{worker:2,task:"x".into(),effort:"medium".into(),model:String::new(),reason:String::new(),test:String::new(),after:vec![],files:vec![],steps:vec![]};
         let req=worker(&Team{workers:vec![2,3],..Default::default()},&text,&rows,1,0,true);
         assert!(req.quick && !req.edit && req.effort.is_empty() && req.profile==3);
         let file=Task{files:vec!["a.js".into()],..text};
@@ -833,6 +870,43 @@ mod tests {
             let e=plan(&raw.replace("setup.bat",bad),&team,&cfg).err().unwrap();
             assert!(e.contains(bad),"{e}");
         }
+    }
+
+    #[test]
+    fn a_wide_project_finds_its_own_test_command(){
+        for good in [".venv\\Scripts\\python.exe -m pytest","npm test","cargo test --offline",".\\build.cmd","py -m pytest tests/unit","npm run build",
+            "tools\\notes\\.venv\\Scripts\\python.exe -m pytest tools\\notes"] {assert!(planned_test(good),"{good}");}
+        for bad in ["","del x","rd /s /q x","node -e x","python -c x","npm run deploy","npm install","C:\\x\\a.exe","..\\a.cmd","py ..\\a.py",
+            "npm test && del x","powershell x","git push","py \\\\host\\a.py","cargo clean","node /x.js","cmd x","\\x\\a.exe","/x/a.exe"] {assert!(!planned_test(bad),"{bad}");}
+        let (mut db,mut team,mut cfg)=example();
+        let dir=std::env::temp_dir().join(format!("accora-found-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        cfg.projects[0].path=dir.display().to_string();
+        team.auto=true;team.edit=true;
+        assert!(!planner(&team,&cfg).unwrap().prompt.contains("no test command yet"));
+        cfg.projects[0].wide=true;
+        for p in &mut cfg.profiles {p.access.create=true;}
+        assert!(planner(&team,&cfg).unwrap().prompt.contains("no test command yet"));
+        cfg.write(&db).unwrap();
+        let answer=json!([{"worker":3,"task":"build","files":["check.cmd"],"steps":["one","two"],"test":"./check.cmd"}]).to_string();
+        let seen=std::sync::Mutex::new(Vec::new());
+        let r=execute(&mut db,team,|req,mut row|{
+            if req.profile==1 {row["answer"]=json!(answer);}
+            else {
+                seen.lock().unwrap().push(req.prompt.clone());
+                if req.prompt.contains("step 2/2") {std::fs::write(dir.join("check.cmd"),"@exit /b 0").unwrap();}
+            }
+            row["state"]=json!("finished");
+            row
+        }).unwrap();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(r["found_test"],json!({"command":".\\check.cmd","broken":false}));
+        assert_eq!(r["rows"][3]["tests"],json!([false,true]));
+        assert!(seen.lock().unwrap()[0].contains("Accora checks the project with"));
+        // Saved for the next jobs, but never over the user's own command.
+        keep_test(&mut db,21,".\\check.cmd").unwrap();
+        keep_test(&mut db,21,"npm test").unwrap();
+        assert_eq!(Config::read(&db).unwrap().projects[0].test,".\\check.cmd");
     }
 
     #[test]

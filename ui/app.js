@@ -711,7 +711,7 @@ function settings(){
         <small>${tr('Claude Desktop gibi yerel uygulamalar izinli klasörlerden komut çalıştırabilir. İzin aynı Windows kullanıcısının diğer işlemlerini de kapsar.','Local apps such as Claude Desktop can run commands from approved folders. Other processes under the same Windows account also receive access.')}</small>
         ${cfg.projects.map(p=>toggle('allow'+p.id,esc(p.name),p.external)+
           toggle('edit'+p.id,tr('Dosya yazma','Write files')+' · '+esc(p.name),p.allow_edits)+
-          `<label class="field">${tr('Test komutu','Test command')} · ${esc(p.name)}<input id="test${p.id}" value="${esc(p.test||'')}" maxlength="160" placeholder="node test.cjs"></label>`+
+          `<label class="field">${tr('Test komutu','Test command')} · ${esc(p.name)}<input id="test${p.id}" value="${esc(p.test||'')}" maxlength="160" placeholder="${p.wide?tr('Boş bırak, Accora bulur','Leave empty, Accora finds it'):'node test.cjs'}"></label>`+
           toggle('wide'+p.id,tr('Geniş yetki','Wide authority')+' · '+esc(p.name),p.wide)+projectGrants(p)).join('')||`<small>${tr('Henüz proje yok.','No projects yet.')}</small>`}
         <small>${tr('Dosya yazma yalnızca izinli profiller ve açık düzenleme görevleri için geçerlidir. Yerel komutlar ayrıca etkinleştirilir. Claude çalışanları dosyaları kendi araçlarıyla düzenler ve yalnızca buradaki test komutunu çalıştırabilir.','Writing requires profile permission and an explicit edit task. Local commands are enabled separately. Claude workers edit files with their own tools and may run only the test command set here.')}</small>
         <small>${tr('Geniş yetki açık projede çalışanlar paket kurma dahil komut çalıştırabilir. Silme, commit, push ve yayınlama komutları Claude ve Gemini’de reddedilir. Codex komutları süzülemez; yalnız proje klasörüne yazabilir ve .git salt okunur kalır.','With wide authority, workers may run commands, including package installs. Claude and Gemini still refuse deletion, commit, push and publish commands. Codex commands cannot be filtered; Codex can write only inside the project and .git stays read-only.')}</small>
@@ -739,14 +739,14 @@ function starterText(tool){
   const wait=[tr("- Komutu bir kez gönder. Sürerken tek yapacağın, aynı oturumu boş girdiyle ve en uzun süreyle (yield_time_ms: 300000) beklemek. 30–60 saniyelik yoklama yapma.","- Send the command once. While it runs, only wait on the same session with empty input and the longest time (yield_time_ms: 300000). Do not poll every 30–60 seconds."),
     tr("- Komutu bir kez, arka planda (run_in_background) çalıştır ve bitiş bildirimini bekle. Bu arada yoklama yapma.","- Run the command once in the background (run_in_background) and wait for the completion notice. Do not poll meanwhile."),
     tr("- Komutu bir kez gönder ve bitmesini bekle; zaman aşımını 60 dakika yap.","- Send the command once and wait for it; set your timeout to 60 minutes.")][tool]
-  // Without a test command Accora cannot build or check the work, so the agent asks for one first.
-  const testRule=q.test?tr("- Accora'nın test sonucunu yeterli say; ek doğrulamayı (tarayıcı, simülasyon) yalnız ben istersem yap.","- Treat Accora's test result as enough; do extra checks (browser, simulation) only when I ask.")
+  // With wide authority Accora finds a missing test command itself; otherwise the agent asks for one first.
+  const testRule=q.test||q.wide?tr("- Accora'nın test sonucunu yeterli say; ek doğrulamayı (tarayıcı, simülasyon) yalnız ben istersem yap.","- Treat Accora's test result as enough; do extra checks (browser, simulation) only when I ask.")
     :tr("- Bu projede test komutu yok; Accora işi derleyip sınayamaz. İlk iş bana bir test veya derleme komutu öner (ör. npm test, cargo build), Ayarlar'a ben ekleyeceğim.","- This project has no test command, so Accora cannot build or check the work. First suggest a test or build command (e.g. npm test, cargo build); I will add it in Settings.")
   return tr(`Bu projede seninle (${app}) ve Accora ile çalışacağız. Accora bu bilgisayardaki birden çok yapay zekâ hesabını yönetir: işi böler, her parçaya uygun hesabı ve modeli seçer, büyük işi küçük adımlarla yürütür, her adımdan sonra testi çalıştırır ve takılan adımı durdurur.
 
 Proje klasörü: ${q.path}
 Accora komutu: ${exe} (proje klasöründen, PowerShell ile çalıştır)
-Test komutu: ${q.test||'tanımlı değil'}
+Test komutu: ${q.test||(q.wide?'Accora kendisi bulur':'tanımlı değil')}
 
 Senin işin:
 - Benimle konuş, ne yapılacağını netleştir, kararları birlikte verelim.
@@ -770,7 +770,7 @@ ${testRule}
 
 Project folder: ${q.path}
 Accora command: ${exe} (run from the project folder in PowerShell)
-Test command: ${q.test||'not set'}
+Test command: ${q.test||(q.wide?'Accora finds it':'not set')}
 
 Your job:
 - Talk with me, make the work clear and decide together.

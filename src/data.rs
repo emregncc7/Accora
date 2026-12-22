@@ -107,7 +107,7 @@ pub struct Project {
     pub path: String,
     pub external: bool,
     pub allow_edits: bool,
-    // The one command Claude workers may run, set only by the user. Empty means none.
+    // The one command Claude workers may run. The user sets it; with wide authority a team may fill an empty one.
     #[serde(skip_serializing_if="String::is_empty")]
     pub test: String,
     // Set only by the user: workers may run any command, installs included. Risky commands stay denied.
@@ -140,7 +140,7 @@ pub struct Config {
     pub history: usize,
     pub language: String,
     pub still: bool,
-    // Set only by the user: new projects get wide authority and writes, new profiles may create files.
+    // Set only by the user: new projects get wide authority, writes and local commands, new profiles may create files.
     #[serde(skip_serializing_if="std::ops::Not::not")]
     pub open_new: bool,
 }
@@ -166,6 +166,19 @@ pub fn test_command(cmd: &str) -> bool {
         && cmd.chars().all(|c| c.is_alphanumeric() || " ._-/\\:=@+,".contains(c))
         && !cmd.split(' ').any(|w| matches!(w.to_lowercase().as_str(),
             "install"|"i"|"add"|"ci"|"uninstall"|"remove"|"update"|"upgrade"|"publish"|"exec"|"dlx"|"npx")))
+}
+
+// A test command chosen by the planner. Accora runs it outside the provider's sandbox, so only common
+// test tools or a file inside the project may start, and nothing may point out of the project.
+pub fn planned_test(cmd: &str) -> bool {
+    let lower=cmd.to_lowercase().replace('/',"\\");
+    let mut words=lower.split(' ');
+    let first=words.next().unwrap_or_default();
+    !cmd.is_empty() && test_command(cmd) && !lower.contains("..") && !lower.contains(':') && !lower.contains("\\\\")
+        && (matches!(first.trim_end_matches(".exe"),"py"|"python"|"pytest"|"node"|"npm"|"pnpm"|"yarn"|"bun"|"deno"|"cargo"|"go"|"dotnet"|"php"|"ruby"|"mvn"|"gradle"|"flutter"|"dart")
+            || (first.contains('\\') && !first.starts_with('\\')))
+        && !words.any(|w|w.starts_with('\\') || ["deploy","push","clean","delete","reset","wrangler","vercel","eval"].iter().any(|r|w.contains(r))
+            || matches!(w,"rm"|"del"|"rd"|"rmdir"|"erase"|"-c"|"-e"|"-p"|"commit"|"login"))
 }
 
 pub fn folder(path: &Path) -> Result<PathBuf> {
@@ -278,7 +291,7 @@ impl Config {
                 }
                 project.id=self.next;
                 self.next+=1;
-                if self.open_new {project.wide=true;project.allow_edits=true;}
+                if self.open_new {project.wide=true;project.allow_edits=true;project.external=true;}
             } else if old.project(project.id)?.path!=project.path {
                 return Err("Kayıtlı klasör değiştirilemez.".into());
             }

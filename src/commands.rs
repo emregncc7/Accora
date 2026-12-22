@@ -50,6 +50,7 @@ Mesaj yerine - ile standart girdiden okuyabilirsiniz.
 Eş zamanlı sınır doluysa veya bellek azsa run, edit, task run ve task verify en fazla 10 dakika bekler.
 edit ve task run bittikten sonra projenin test komutu çalışır; kalırsa aynı profile tek onarım turu verilir.
 Test işten önce de kalıyorsa onarım yapılmaz; sonuçta test.broken_before görünür.
+Geniş yetkili projede test komutu boşsa do komutu planlayıcıya buldurur ve geçince kaydeder.
 Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla, yazılan dosyaların listesi verilerek devam eder (task run hariç).
 do planlayıcısı hata verirse planı başka bir hesap yapar. do kısa bir özet döndürür; new_tokens önbellekten okunmayan kısımdır.
 Bir yönetici ajan Accora'yı çağırıyorsa tek komut gönderip sonucu beklesin; status ile sürekli sorgulamasın.

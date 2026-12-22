@@ -207,7 +207,15 @@ mod tests {
         let mut ui=cfg.clone();
         ui.profiles.push(Profile{name:"p9".into(),provider:"Claude".into(),
             access:Access{read:true,edit:true,..Default::default()},..Default::default()});
-        assert!(ui.save(&mut db).unwrap().profiles.last().unwrap().access.create);
+        let dir=std::env::temp_dir().join(format!("accora-new-{}",std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        ui.projects.push(Project{name:"window".into(),path:dir.display().to_string(),..Default::default()});
+        let saved=ui.save(&mut db);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let saved=saved.unwrap();
+        assert!(saved.profiles.last().unwrap().access.create);
+        let q=saved.projects.last().unwrap();
+        assert!(q.external && q.wide && q.allow_edits);
     }
 
     #[test]
