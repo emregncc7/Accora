@@ -278,6 +278,11 @@ const STALL:u64=600;
 pub(crate) const STALLED:&str="Görev 10 dakikadır hiçbir dosya yazmadı ve durduruldu. Görevi daha küçük adımlara bölün.";
 const QUOTA:&str="Seçilen profilin kotası dolu. Görev durduruldu.";
 
+// A slow limit query says nothing about the account, so the last reading counts for an hour.
+pub(crate) fn trusted(q:&Quota)->bool {
+    q.error.as_deref().is_none_or(|e|e==providers::QUOTA_TIMEOUT && q.observed.abs_diff(now())<=3600)
+}
+
 fn full(q:&Quota)->bool {[&q.short,&q.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now())}
 
 // The command-line path for one profile: wait for a slot, continue on a spare account when the
@@ -337,7 +342,7 @@ pub(crate) fn spare(db:&Connection,req:&Request)->Result<Option<u64>>{
     let provider=&cfg.profile(req.profile)?.provider;
     let busy=active_runs(db)?;
     Ok(cfg.profiles.iter().filter(|p|p.id!=req.profile && &p.provider==provider && p.automatic && p.in_project(project)
-            && req.check_access(p,project).is_ok() && !full(&p.quota) && p.quota.error.is_none() && !busy.iter().any(|b|b.1==p.id))
+            && req.check_access(p,project).is_ok() && !full(&p.quota) && trusted(&p.quota) && !busy.iter().any(|b|b.1==p.id))
         .min_by(|a,b|{
             let used=|p:&Profile|p.quota.weekly.as_ref().map_or(0.0,|w|w.used);
             used(a).total_cmp(&used(b))

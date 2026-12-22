@@ -89,6 +89,8 @@ pub fn command(p:&Profile)->Result<Command> {
                 "-c","check_for_update_on_startup=false","-c","feedback.enabled=false"]);},
         "Claude"=>{cmd.env("CLAUDE_CONFIG_DIR",&home)
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC","1")
+            // The switch above also hides the PowerShell tool unless it is asked for by name.
+            .env("CLAUDE_CODE_USE_POWERSHELL_TOOL","1")
             .env("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL","1")
             .env("DISABLE_AUTOUPDATER","1");},
         "Gemini"=>{cmd.env("AGY_CLI_DISABLE_AUTO_UPDATE","true");},
@@ -391,6 +393,8 @@ fn gemini_usage(p:&Profile)->Result<Value>{
         .map_err(|_|"Google hesabıyla oturum açın. Antigravity CLI 1.5.22 veya üstü gerekli.".into())
 }
 
+pub(crate) const QUOTA_TIMEOUT:&str="Claude kota sorgusu 20 saniyede tamamlanmadı.";
+
 // get_usage is a control message, not a model turn. Never fall back to a prompt.
 fn claude_usage(p: &Profile) -> Result<Value> {
     let mut cmd = command(p)?;
@@ -421,7 +425,7 @@ fn claude_usage(p: &Profile) -> Result<Value> {
         }
     });
     let response = rx.recv_timeout(Duration::from_secs(20)).map_err(|e| match e {
-        mpsc::RecvTimeoutError::Timeout => "Claude kota sorgusu 20 saniyede tamamlanmadı.",
+        mpsc::RecvTimeoutError::Timeout => QUOTA_TIMEOUT,
         _ => "Claude Code yanıt vermedi. Bu profilin oturumunu ve CLI sürümünü kontrol edin.",
     })?;
     if response["subtype"]!="success" {

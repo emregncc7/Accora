@@ -305,7 +305,7 @@ fn eligible(p:&Profile,reserve:u8)->bool{
     if p.provider=="LMStudio" {return true}
     let q=&p.quota;
     let t=now();
-    p.automatic && q.error.is_none() && q.observed.abs_diff(t)<=900 &&
+    p.automatic && jobs::trusted(q) && (q.error.is_some() || q.observed.abs_diff(t)<=900) &&
         [&q.short,&q.weekly].iter().all(|w|w.as_ref().is_some_and(|v|
             (v.reset>t || (v.reset==0 && v.used==0.0)) && v.used<100.0-reserve as f64))
 }
@@ -1015,6 +1015,22 @@ mod tests {
         // The account of the plan is gone: another one of its provider takes over.
         let (r,seen)=trial(&mut db,"make another","never",1,4);
         assert_eq!((r["state"].as_str(),seen[0].0),(Some("finished"),1));
+    }
+
+    #[test]
+    fn one_slow_limit_query_does_not_stop_a_job(){
+        let limit=|used:f64|Some(Limit{used,reset:now()+9000});
+        let mut p=Profile{provider:"Claude".into(),automatic:true,quota:Quota{short:limit(4.0),weekly:limit(9.0),observed:now()-1200,
+            error:Some(providers::QUOTA_TIMEOUT.into()),..Default::default()},..Default::default()};
+        assert!(eligible(&p,10));
+        p.quota.weekly=limit(95.0);
+        assert!(!eligible(&p,10));
+        p.quota.weekly=limit(9.0);
+        p.quota.observed=now()-4000;
+        assert!(!eligible(&p,10),"too old");
+        p.quota.observed=now();
+        p.quota.error=Some("Oturumu kontrol edin.".into());
+        assert!(!eligible(&p,10),"a sign-in problem still counts");
     }
 
     #[test]
