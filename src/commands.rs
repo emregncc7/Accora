@@ -50,6 +50,7 @@ Mesaj yerine - ile standart girdiden okuyabilirsiniz.
 Eş zamanlı sınır doluysa veya bellek azsa run, edit, task run ve task verify en fazla 10 dakika bekler.
 edit ve task run bittikten sonra projenin test komutu çalışır; kalırsa aynı profile tek onarım turu verilir.
 Test işten önce de kalıyorsa onarım yapılmaz; sonuçta test.broken_before görünür.
+Yarıda kalan do işi aynı hedefle yeniden gönderilince plan ve biten adımlar korunur.
 Geniş yetkili projede test komutu boşsa do komutu planlayıcıya buldurur ve geçince kaydeder.
 Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla, yazılan dosyaların listesi verilerek devam eder (task run hariç).
 do planlayıcısı hata verirse planı başka bir hesap yapar. do kısa bir özet döndürür; new_tokens önbellekten okunmayan kısımdır.
@@ -85,6 +86,7 @@ pub(crate) fn brief(v:&Value,cfg:&Config)->Value{
         let mut row=json!({"profile":name(&r["profile"]),"state":r["state"],"model_used":r["model_used"],"task":if i==0 {json!("plan")}else{json!(cut(&r["task"],240))},
             "minutes":r["elapsed_ms"].as_u64().map(|n|(n as f64/6000.0).round()/10.0),"new_tokens":new(r),"cached_tokens":r["cache_read"],
             "tests":r["tests"],"repair":r["repair"],"error":r["error"],"answer":cut(&r["answer"],700)});
+        if r["plan_reused"]==true {row["reused"]=json!(true);}
         if r["switched_from"].is_number() {row["switched_from"]=json!(name(&r["switched_from"]));}
         if r["planner_from"].is_number() {row["switched_from"]=json!(name(&r["planner_from"]));}
         if let Some(files)=r["changed"].as_array() {
@@ -93,12 +95,13 @@ pub(crate) fn brief(v:&Value,cfg:&Config)->Value{
         }
         if let Some(steps)=r["plan_steps"].as_array() {
             row["plan_steps"]=json!(steps.iter().map(|s|cut(s,120)).collect::<Vec<_>>());
-            row["steps_done"]=r["step"].clone();
+            row["steps_done"]=json!(r["step"].as_u64().unwrap_or(0));
         }
         row.as_object_mut().unwrap().retain(|_,v|!v.is_null());
         rows.push(row);
     }
     let mut out=json!({"state":v["state"],"error":v["error"],"test":v["test"],"new_tokens":new(&v["total"]),"cached_tokens":v["total"]["cache_read"],"workers":rows});
+    if v["resumable"]==true {out["next"]=json!("Plan ve biten adımlar saklandı. Aynı hedefi değiştirmeden yeniden gönderince kaldığı yerden sürer; hedef değişirse yeniden planlanır.");}
     out.as_object_mut().unwrap().retain(|_,v|!v.is_null());
     out
 }

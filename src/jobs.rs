@@ -91,9 +91,9 @@ pub struct Request {
 }
 
 impl Request {
-    fn check_access(&self,p:&Profile,project:&Project)->Result<()> {
-        if !self.files.is_empty() && (!self.edit || self.files.len()>24) {
-            return Err("Düzenleme için en fazla 24 hedef dosya seçin.".into())
+    pub(crate) fn check_access(&self,p:&Profile,project:&Project)->Result<()> {
+        if !self.files.is_empty() && (!self.edit || self.files.len()>crate::team::MAX_FILES) {
+            return Err(format!("Düzenleme için en fazla {} hedef dosya seçin.",crate::team::MAX_FILES))
         }
         if !p.access.read && !self.quick {
             return Err("Bu profil için proje okuma izni kapalı.".into())

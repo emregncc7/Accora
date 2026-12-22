@@ -1,7 +1,7 @@
 //! One bounded plan, independent workers, no resident queue or background service.
 use crate::{data::*,jobs::{self,Request},providers};
 use rusqlite::{params,Connection,OptionalExtension,TransactionBehavior};
-use serde::Deserialize;
+use serde::{Deserialize,Serialize};
 use serde_json::{json,Value};
 use std::{collections::HashSet,time::Instant};
 
@@ -17,7 +17,7 @@ pub struct Team {
     #[serde(skip)] pub installs:bool,
 }
 
-#[derive(Deserialize,Clone)]
+#[derive(Serialize,Deserialize,Clone,Default)]
 #[serde(deny_unknown_fields)]
 struct Task {
     worker:usize, task:String,
@@ -30,10 +30,16 @@ struct Task {
     #[serde(default)] steps:Vec<String>,
     // Only in a wide project without a test command: the check that the planner proposes.
     #[serde(default)] test:String,
+    // The only writer in a wide project: its file list is guidance, so it may also add tests and helpers.
+    #[serde(skip)] whole:bool,
 }
 
 const MAX_STEPS:usize=20;
-const MAX_FILES:usize=80;
+pub(crate) const MAX_FILES:usize=80;
+// A worker that answers with one JSON patch cannot change more files than that patch may hold.
+const PATCH_FILES:usize=24;
+
+fn file_limit(p:&Profile,project:&Project)->usize{if project.wide && can_plan(p) {MAX_FILES}else{PATCH_FILES}}
 
 fn finds_test(team:&Team,project:&Project)->bool{team.auto && team.edit && project.wide && project.test.is_empty()}
 
@@ -76,9 +82,10 @@ fn planner(team:&Team,cfg:&Config)->Result<Request>{
     let selection=if team.auto {"Choose the smallest sufficient subset of workers. Split only truly independent parts across workers: when files share one state or interface, keep them with one worker. Combine related work. Preserve scarce quota. Omit unused IDs. Explain each choice briefly."}
         else {"Exactly one useful assignment for EACH candidate."};
     let scope=if team.files.is_empty(){String::new()}else{format!("Exclusive allowed write paths: {}.",json!(team.files))};
+    let limit=if project.wide {MAX_FILES}else{PATCH_FILES};
     let installs=if project.wide {"Workers may run commands and install the packages that the user request allows. "}else{""};
     let test=if finds_test(team,project) {r#"This project has no test command yet. Add "test" to the first task: the one plain command line that checks the whole project from its root on Windows, such as ".venv\\Scripts\\python.exe -m pytest", "npm test" or ".\\build.cmd". No shell operators, no installs. For new software the first step must create what it needs and one real passing test. Leave "test" out when the request does not build software. "#}else{""};
-    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[],"steps":[]}}]. Use Turkish for reasons. Keep every unit small: about 10 minutes of work and a few files. When one worker has more than that, put it in steps: an ordered list of small self-contained steps, each leaving the project in a working, testable state; build new software from the smallest working version upward, one feature per step. Accora runs the project test after each step and sends a failure to the next step. Limits: {MAX_STEPS} steps and {MAX_FILES} files per worker, 6000 characters per task, 3000 per step; list the main files, not every generated one. {installs}{test}One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
+    let prompt=format!(r#"Plan only. {selection} Return ONLY JSON array like [{{"worker":1,"task":"short self-contained assignment","reason":"why this worker","effort":"medium","model":"","after":[],"files":[],"steps":[]}}]. Use Turkish for reasons. Keep every unit small: about 10 minutes of work and a few files. When one worker has more than that, put it in steps: an ordered list of small self-contained steps, each leaving the project in a working, testable state; build new software from the smallest working version upward, one feature per step. Accora runs the project test after each step and sends a failure to the next step. Limits: {MAX_STEPS} steps and {limit} files per worker, 6000 characters per task, 3000 per step. When several workers write, list every file each one creates, tests included; a single writer needs only its main files. {installs}{test}One task per selected ID. Use low for simple, medium for normal, high only for complex reasoning. model is empty for the worker's default or exactly one of its listed models; choose a stronger model only when the task needs it, a lighter one for simple work, and follow any model the user asks for. after contains only necessary selected prerequisite IDs, no cycles. files lists exclusive write paths, one owner per file. Empty is read-only. Respect edit/create grants. No commands, installs, deletes, credentials or hidden files. {scope} Keep task concise. When work is split, write the exact shared interfaces (names, arguments, data shapes) into every task that provides or uses them, so workers need not read each other's code. If impossible return []. Candidates: {}
 User request:
 {}"#,Value::Array(roster),team.prompt);
     let compact=team.auto && !team.full_context;
@@ -108,7 +115,6 @@ fn plan(raw:&str,team:&Team,cfg:&Config)->Result<Vec<Task>>{
         let why=if t.worker==0 || t.worker>n {"böyle bir çalışan yok.".into()}
             else if t.task.trim().is_empty() {"görev metni boş.".into()}
             else if t.task.len()>12288 || t.reason.len()>4096 {format!("görev metni çok uzun ({} bayt).",t.task.len())}
-            else if t.files.len()>MAX_FILES {format!("{} dosya var, en fazla {MAX_FILES}.",t.files.len())}
             else if t.steps.len()>MAX_STEPS {format!("{} adım var, en fazla {MAX_STEPS}.",t.steps.len())}
             else if t.steps.iter().any(|s|s.trim().is_empty() || s.len()>6144) {"boş veya çok uzun bir adım var.".into()}
             else if !matches!(t.effort.as_str(),""|"low"|"medium"|"high") {format!("effort '{}' geçersiz; low, medium veya high olmalı.",t.effort)}
@@ -121,6 +127,8 @@ fn plan(raw:&str,team:&Team,cfg:&Config)->Result<Vec<Task>>{
         t.after.sort_unstable();
         t.after.dedup();
         let p=cfg.profile(team.workers[t.worker-1])?;
+        let limit=file_limit(p,project);
+        if t.files.len()>limit {return Err(bad(format!("çalışan {}: {} dosya var, en fazla {limit}.",t.worker,t.files.len())))}
         if t.model=="opus" && p.provider=="Claude" {t.model=providers::OPUS.into();}
         if !t.model.is_empty() && !providers::model_menu(p).contains(&t.model) {
             return Err("Yönetici çalışana listede olmayan bir model seçti. Çalışanlar başlatılmadı.".into())
@@ -365,10 +373,11 @@ fn check_step(test:&str,root:&std::path::Path,row:&mut Value)->String{
 }
 
 // Runs one worker's steps in order, testing after each, with one repair round at the end.
-fn stepwise(reqs:Vec<Request>,row:Value,retry:bool,call:&impl Fn(Request,Value)->Value,test:&str,root:&std::path::Path)->Value{
-    let n=reqs.len();
+// `from` steps were finished by an earlier run; `mark` records each further one.
+fn stepwise(reqs:Vec<Request>,row:Value,retry:bool,call:&impl Fn(Request,Value)->Value,test:&str,root:&std::path::Path,from:usize,mark:&impl Fn(usize))->Value{
+    let n=from+reqs.len();
     let mut total=Value::Null;
-    let mut failure=String::new();
+    let mut failure=if from>0 {check_step(test,root,&mut json!({}))}else{String::new()};
     let mut last=None;
     for (k,mut req) in reqs.into_iter().enumerate() {
         req.prompt.push_str(&failure);
@@ -376,9 +385,10 @@ fn stepwise(reqs:Vec<Request>,row:Value,retry:bool,call:&impl Fn(Request,Value)-
         let r=attempt(req,row.clone(),retry,call);
         let done=r["state"]=="finished";
         total=if total.is_null() {r} else {combined(&total,r)};
-        total["step"]=json!(k+1);
+        total["step"]=json!(from+k+usize::from(done));
         total["steps"]=json!(n);
         if !done {return total}
+        mark(from+k+1);
         failure=check_step(test,root,&mut total);
     }
     if let (false,Some(mut req))=(failure.is_empty(),last) {
@@ -424,7 +434,7 @@ fn worker(team:&Team,t:&Task,rows:&[Value],batch:i64,budget:u64,local:bool)->Req
     }
     // A local model answers text-only work as one isolated question and has no reasoning setting.
     Request{batch,project:team.project,profile:team.workers[t.worker-1],prompt,edit:!t.files.is_empty(),quick:local && t.files.is_empty(),
-        files:t.files.clone(),full_context:team.full_context,effort:if local{String::new()}else{t.effort.clone()},model:t.model.clone(),budget,..Default::default()}
+        files:if t.whole {vec![]}else{t.files.clone()},full_context:team.full_context,effort:if local{String::new()}else{t.effort.clone()},model:t.model.clone(),budget,..Default::default()}
 }
 
 pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
@@ -467,7 +477,8 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
     })?;
     let found=result["found_test"].take();
     let test=found["command"].as_str().map_or(test,String::from);
-    let broken=broken || found["broken"]==true;
+    // In a resumed job a failing test belongs to the job itself.
+    let broken=result["resumed"]!=true && (broken || found["broken"]==true);
     // The team's result is checked once with the project's own test; fixes stay with the caller.
     if !test.is_empty() && result["state"]=="finished" {
         let passed=crate::checks::run_test(&root,&test)?.0;
@@ -489,14 +500,71 @@ fn keep_test(db:&mut Connection,project:u64,test:&str)->Result<()>{
     tx.commit().map_err(err)
 }
 
+// The same goal again, whatever its line breaks.
+fn goal(team:&Team)->String{
+    use std::hash::{Hash,Hasher};
+    let mut h=std::hash::DefaultHasher::new();
+    (team.prompt.split_whitespace().collect::<Vec<_>>(),&team.files).hash(&mut h);
+    format!("{:016x}",h.finish())
+}
+
+const KEEP_PLAN:u64=3*24*3600;
+
+fn keep_plan(db:&Connection,team:&Team,tasks:&[Task],done:&[usize])->Result<()>{
+    let profiles:Vec<_>=tasks.iter().map(|t|team.workers[t.worker-1]).collect();
+    db.execute("INSERT OR REPLACE INTO plans(project,goal,saved,plan,done) VALUES(?1,?2,?3,?4,?5)",params![team.project,goal(team),now(),
+        json!({"tasks":tasks,"profiles":profiles}).to_string(),json!(done).to_string()]).map_err(err)?;
+    Ok(())
+}
+
+// The unfinished plan for the same goal, with the finished steps per worker. An account that is no longer
+// available is replaced by a free one of the same provider; without one the job is planned again.
+fn resume(db:&Connection,team:&mut Team,cfg:&Config)->Option<(Vec<Task>,Vec<usize>)>{
+    if !team.auto || !team.edit {return None}
+    let (raw,done):(String,String)=db.query_row("SELECT plan,done FROM plans WHERE project=?1 AND goal=?2 AND saved>?3",
+        params![team.project,goal(team),now().saturating_sub(KEEP_PLAN)],|r|Ok((r.get(0)?,r.get(1)?))).optional().ok()??;
+    let saved:Value=serde_json::from_str(&raw).ok()?;
+    let mut tasks:Vec<Task>=serde_json::from_value(saved["tasks"].clone()).ok()?;
+    let owners:Vec<u64>=serde_json::from_value(saved["profiles"].clone()).ok()?;
+    let old:Vec<usize>=serde_json::from_str(&done).ok()?;
+    if owners.len()!=tasks.len() {return None}
+    let project=cfg.project(team.project).ok()?;
+    let pool:Vec<u64>=std::iter::once(team.manager).chain(team.workers.iter().copied()).collect();
+    let mut picks:Vec<u64>=Vec::new();
+    for id in &owners {
+        let provider=&cfg.profile(*id).ok()?.provider;
+        picks.push(if pool.contains(id) {*id} else {
+            *pool.iter().find(|n|!owners.contains(n) && !picks.contains(n) && cfg.profile(**n).is_ok_and(|p|&p.provider==provider && p.can_write(project)))?
+        });
+    }
+    let manager=*pool.iter().find(|n|!picks.contains(n) && cfg.profile(**n).is_ok_and(can_plan))?;
+    let numbers:std::collections::HashMap<usize,usize>=tasks.iter().enumerate().map(|(i,t)|(t.worker,i+1)).collect();
+    let mut steps=vec![0;pool.len()];
+    for t in &mut tasks {
+        let n=numbers[&t.worker];
+        steps[n]=old.get(t.worker).copied().unwrap_or(0);
+        t.worker=n;
+        for a in &mut t.after {*a=*numbers.get(a)?;}
+    }
+    let workers:Vec<u64>=picks.iter().copied().chain(pool.iter().copied().filter(|n|*n!=manager && !picks.contains(n))).collect();
+    let before=(std::mem::replace(&mut team.manager,manager),std::mem::replace(&mut team.workers,workers));
+    match plan(&json!(tasks).to_string(),team,cfg) {
+        Ok(tasks)=>Some((tasks,steps)),
+        Err(_)=>{(team.manager,team.workers)=before;None}
+    }
+}
+
 fn can_plan(p:&Profile)->bool{matches!(p.provider.as_str(),"Claude"|"Codex"|"Gemini")}
 
-fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)->Result<Value>{
+fn execute(db:&mut Connection,mut team:Team,call:impl Fn(Request,Value)->Value+Sync)->Result<Value>{
     let started=now();
     let tx=db.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let cfg=Config::read(&tx)?;
+    let (kept,mut progress)=resume(&tx,&mut team,&cfg).map_or((None,vec![0;team.workers.len()+1]),|(t,p)|(Some(t),p));
+    let reused=kept.is_some();
+    let resumed=progress.iter().any(|n|*n>0);
     let mut manager=planner(&team,&cfg)?;
-    let mut test=if team.edit && !team.broken_test {cfg.project(team.project)?.test.clone()} else {String::new()};
+    let mut test=if team.edit && (resumed || !team.broken_test) {cfg.project(team.project)?.test.clone()} else {String::new()};
     let root=folder(cfg.project(team.project)?.path.as_ref())?;
     let busy=active_runs(&tx)?;
     jobs::choose(&cfg,cfg.project(team.project)?,&manager,&busy)?;
@@ -523,9 +591,13 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
         others.sort_by_key(|p|p.provider!="Claude");
         planners.extend(others.iter().take(2).map(|p|p.id));
     }
-    let mut tasks:Result<Vec<Task>>;
+    let mut tasks:Result<Vec<Task>>=kept.ok_or_else(String::new);
+    if reused {
+        rows[0]["state"]=json!("finished");
+        rows[0]["plan_reused"]=json!(true);
+    }
     let (mut turn,mut fix)=(0,String::new());
-    loop {
+    while !reused {
         let profile=planners[turn];
         let provider=&cfg.profile(profile)?.provider;
         let mut req=Request{profile,..manager.clone()};
@@ -553,6 +625,8 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
             if turn==planners.len() {break}
         }
     }
+    if let (Ok(list),true)=(&tasks,team.auto && team.edit) {keep_plan(db,&team,list,&progress)?;}
+    let planned=tasks.as_ref().ok().cloned();
     // An unusable proposal is dropped: the work then runs without a test, as before.
     let mut found=Value::Null;
     if let (Ok(list),true)=(&mut tasks,finds_test(&team,cfg.project(team.project)?)) {
@@ -560,10 +634,20 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
             // cmd.exe starts a program only from a path with backslashes.
             let (program,args)=cmd.split_once(' ').unwrap_or((cmd,""));
             let cmd=format!("{} {args}",program.replace('/',"\\")).trim_end().to_string();
-            let broken=crate::checks::broken_before(&root,&cmd).unwrap_or(true);
+            let broken=!resumed && crate::checks::broken_before(&root,&cmd).unwrap_or(true);
             for t in list.iter_mut().filter(|t|!t.files.is_empty()) {t.task.push_str(&format!("\nAccora checks the project with `{cmd}`; it must pass."));}
             found=json!({"command":cmd,"broken":broken});
             if !broken {test=cmd;}
+        }
+    }
+    if let Ok(list)=&mut tasks {
+        let project=cfg.project(team.project)?;
+        let writers=list.iter().filter(|t|!t.files.is_empty()).count();
+        for t in list.iter_mut().filter(|t|!t.files.is_empty()) {
+            let p=cfg.profile(team.workers[t.worker-1])?;
+            t.whole=writers==1 && project.wide && team.files.is_empty() && matches!(p.provider.as_str(),"Claude"|"Codex")
+                && p.rights(project).create && crate::tasks::check_owner(db,project.id,&[],p.id,0).is_ok();
+            if t.whole {t.task.push_str(&format!("\nMain files: {}. You may add other files that the task needs.",t.files.join(", ")));}
         }
     }
     let outcome=(||->Result<()>{
@@ -579,6 +663,11 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
             row["after"]=json!(t.after);
             if !t.steps.is_empty() {row["plan_steps"]=json!(t.steps);}
             row["auto"]=json!(team.auto);
+            if progress[t.worker]>=t.steps.len().max(1) {
+                row["state"]=json!("finished");
+                row["step"]=json!(progress[t.worker]);
+                row["answer"]=json!("Finished in the earlier run; its work is in the files.");
+            }
         }
         std::thread::scope(|scope|->Result<()>{
             let (send,recv)=std::sync::mpsc::channel::<(usize,Value)>();
@@ -603,10 +692,14 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
                         for i in next {
                             let t=tasks.iter().find(|t|t.worker==i).unwrap();
                             let local=cfg.profile(team.workers[t.worker-1]).is_ok_and(|p|api_only(&p.provider));
-                            let req=worker(&team,t,&rows,id,budget,local);
-                            let steps:Vec<Request>=t.steps.iter().enumerate().map(|(k,s)|{
+                            let from=progress[i];
+                            let again=if reused {"\nAn earlier run may have started this part; check its files, keep what is correct and continue."}else{""};
+                            let mut req=worker(&team,t,&rows,id,budget,local);
+                            req.prompt.push_str(again);
+                            let steps:Vec<Request>=t.steps.iter().enumerate().skip(from).map(|(k,s)|{
                                 let mut st=t.clone();
                                 st.task=format!("{}\nDo only step {}/{} now: {s}{}",t.task,k+1,t.steps.len(),if k>0 {"\nEarlier steps are already in the files."} else {""});
+                                if k==from {st.task.push_str(again);}
                                 worker(&team,&st,&rows,id,budget,local)
                             }).collect();
                             let (test,root)=(test.as_str(),root.as_path());
@@ -618,7 +711,7 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
                             let send=send.clone();
                             scope.spawn(move||{
                                 let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||if steps.is_empty() {attempt(req,row.clone(),retry,run)}
-                                    else {stepwise(steps,row.clone(),retry,run,test,root)}))
+                                    else {stepwise(steps,row.clone(),retry,run,test,root,from,&|k|{let _=send.send((i,json!(k)));})}))
                                     .unwrap_or_else(|_|{let mut failed=row;failed["state"]=json!("failed");failed});
                                 let _=send.send((i,result));
                             });
@@ -632,6 +725,12 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
                     break
                 }
                 let (i,result)=recv.recv().map_err(err)?;
+                let finished=result["state"]=="finished";
+                if let Some(k)=result.as_u64() {progress[i]=k as usize;}
+                else if finished {progress[i]=tasks.iter().find(|t|t.worker==i).map_or(1,|t|t.steps.len().max(1));}
+                if let (Some(list),true)=(&planned,team.auto && team.edit && (finished || result.is_u64())) {keep_plan(db,&team,list,&progress)?;}
+                // Only a step is done; its worker goes on.
+                if result.is_u64() {rows[i]["step"]=result;continue}
                 running.remove(&i);
                 rows[i]=result;
                 if !rows.iter().any(|r|r["state"]=="queued") && running.is_empty(){break}
@@ -649,6 +748,9 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
     if Config::read(&tx)?.history>0 {save(&tx,&result)?;}
     else {tx.execute("DELETE FROM team_reports WHERE id=?1",[id]).map_err(err)?;}
     tx.commit().map_err(err)?;
+    if state=="finished" {db.execute("DELETE FROM plans WHERE project=?1",[team.project]).map_err(err)?;}
+    else if planned.is_some() && team.auto && team.edit {result["resumable"]=json!(true);}
+    if resumed {result["resumed"]=json!(true);}
     if let Err(e)=outcome {result["error"]=json!(e);}
     if found.is_object() {result["found_test"]=found;}
     Ok(result)
@@ -704,7 +806,7 @@ mod tests {
         assert!(planner(&t,&cfg).is_err(),"a local model cannot plan");
         assert!(eligible(&cfg.profiles[2],0));
         let rows=vec![json!({});3];
-        let text=Task{worker:2,task:"x".into(),effort:"medium".into(),model:String::new(),reason:String::new(),test:String::new(),after:vec![],files:vec![],steps:vec![]};
+        let text=Task{worker:2,task:"x".into(),effort:"medium".into(),model:String::new(),reason:String::new(),after:vec![],files:vec![],steps:vec![],..Default::default()};
         let req=worker(&Team{workers:vec![2,3],..Default::default()},&text,&rows,1,0,true);
         assert!(req.quick && !req.edit && req.effort.is_empty() && req.profile==3);
         let file=Task{files:vec!["a.js".into()],..text};
@@ -785,7 +887,7 @@ mod tests {
             if r.prompt.starts_with("two") {std::fs::write(dir.join("ok"),"").unwrap();}
             json!({"state":"finished","tokens":100,"changed":[r.prompt.split_whitespace().next()]})
         };
-        let r=stepwise(vec![step("one"),step("two")],json!({}),false,&call,"if exist ok (exit 0) else (exit 1)",&dir);
+        let r=stepwise(vec![step("one"),step("two")],json!({}),false,&call,"if exist ok (exit 0) else (exit 1)",&dir,0,&|_|());
         let seen=seen.into_inner().unwrap();
         assert_eq!(seen.len(),2);
         assert!(seen[1].contains("fails after the previous step"));
@@ -795,7 +897,7 @@ mod tests {
         assert!(r["repair"].is_null());
         // A last step that leaves the test failing gets one repair round.
         std::fs::remove_file(dir.join("ok")).unwrap();
-        let r=stepwise(vec![step("one")],json!({}),false,&|_,_|json!({"state":"finished","tokens":50}),"exit 1",&dir);
+        let r=stepwise(vec![step("one")],json!({}),false,&|_,_|json!({"state":"finished","tokens":50}),"exit 1",&dir,0,&|_|());
         assert_eq!((r["tokens"].as_u64(),r["repair"].as_bool()),(Some(100),Some(true)));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -870,6 +972,49 @@ mod tests {
             let e=plan(&raw.replace("setup.bat",bad),&team,&cfg).err().unwrap();
             assert!(e.contains(bad),"{e}");
         }
+    }
+
+    #[test]
+    fn every_accepted_plan_can_start_and_a_stopped_one_continues(){
+        let (mut db,_,mut cfg)=example();
+        cfg.projects[0].wide=true;
+        for p in &mut cfg.profiles {p.access.create=true;}
+        cfg.write(&db).unwrap();
+        let files:Vec<_>=(0..MAX_FILES).map(|i|format!("newapp/part{i}/file{i}.py")).collect();
+        let steps:Vec<_>=(1..=MAX_STEPS).map(|i|format!("part {i};")).collect();
+        let raw=json!([{"worker":3,"task":"build","files":files,"steps":steps},{"worker":5,"task":"look","after":[3]}]).to_string();
+        let trial=|db:&mut Connection,prompt:&str,fail:&str,manager:u64,skip:u64|{
+            let team=Team{project:21,manager,workers:(1..=10).filter(|i|*i!=manager && *i!=skip).collect(),prompt:prompt.into(),auto:true,edit:true,..Default::default()};
+            let seen=std::sync::Mutex::new(Vec::new());
+            let r=execute(db,team,|req,mut row|{
+                seen.lock().unwrap().push((req.profile,req.prompt.clone()));
+                if req.prompt.starts_with("Plan only") {row["answer"]=json!(raw);}
+                else {
+                    // The same gates as a real start.
+                    let (p,q)=(cfg.profile(req.profile).unwrap(),&cfg.projects[0]);
+                    req.check_access(p,q).unwrap();
+                    crate::edits::validate_files(std::path::Path::new(&q.path),&req.files,true).unwrap();
+                    assert_eq!((req.edit,req.files.len()),(!req.prompt.contains("\nlook\n"),0));
+                    if req.prompt.contains(fail) {row["state"]=json!("failed");return row}
+                }
+                row["state"]=json!("finished");
+                row
+            }).unwrap();
+            (r,seen.into_inner().unwrap())
+        };
+        let (r,seen)=trial(&mut db,"make it","now: part 4;",1,0);
+        assert_eq!((r["state"].as_str(),seen.len(),r["rows"][3]["step"].as_u64(),r["resumable"].as_bool()),(Some("failed"),5,Some(3),Some(true)));
+        // The same goal goes on at step 4 without planning, on a free account of the same provider.
+        let (r,seen)=trial(&mut db,"make  it\n","never",4,0);
+        assert_eq!((r["state"].as_str(),seen.len(),seen[0].0),(Some("finished"),MAX_STEPS-3+1,4));
+        assert!(seen[0].1.contains("Do only step 4/20 now") && seen[0].1.contains("An earlier run") && !seen[1].1.contains("An earlier run"));
+        assert_eq!((r["rows"][0]["plan_reused"].as_bool(),r["resumed"].as_bool(),r["rows"][1]["step"].as_u64()),(Some(true),Some(true),Some(20)));
+        // A finished job leaves nothing behind; another goal is always planned.
+        assert!(trial(&mut db,"make it","now: part 1;",1,0).1[0].1.starts_with("Plan only"));
+        assert!(trial(&mut db,"make another","now: part 1;",1,0).1[0].1.starts_with("Plan only"));
+        // The account of the plan is gone: another one of its provider takes over.
+        let (r,seen)=trial(&mut db,"make another","never",1,4);
+        assert_eq!((r["state"].as_str(),seen[0].0),(Some("finished"),1));
     }
 
     #[test]

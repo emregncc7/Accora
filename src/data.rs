@@ -39,6 +39,8 @@ pub(crate) fn database(path: &Path) -> Result<Connection> {
             prompt TEXT NOT NULL, criteria TEXT NOT NULL, files TEXT NOT NULL, owner INTEGER NOT NULL,
             verifier INTEGER NOT NULL, model TEXT NOT NULL, effort TEXT NOT NULL, state TEXT NOT NULL,
             progress TEXT NOT NULL, created INTEGER NOT NULL, updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS plans (project INTEGER PRIMARY KEY, goal TEXT NOT NULL, saved INTEGER NOT NULL,
+            plan TEXT NOT NULL, done TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notes (project INTEGER PRIMARY KEY, text TEXT NOT NULL, updated INTEGER NOT NULL);
     ").map_err(err)?;
     Ok(db)
@@ -333,6 +335,7 @@ impl Config {
                 tx.execute("DELETE FROM team_reports WHERE project=?1",[p.id]).map_err(err)?;
                 tx.execute("DELETE FROM tasks WHERE project=?1",[p.id]).map_err(err)?;
                 tx.execute("DELETE FROM notes WHERE project=?1",[p.id]).map_err(err)?;
+                tx.execute("DELETE FROM plans WHERE project=?1",[p.id]).map_err(err)?;
             }
         }
         self.write(&tx)?;
