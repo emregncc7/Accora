@@ -50,7 +50,8 @@ Mesaj yerine - ile standart girdiden okuyabilirsiniz.
 Eş zamanlı sınır doluysa veya bellek azsa run, edit, task run ve task verify en fazla 10 dakika bekler.
 edit ve task run bittikten sonra projenin test komutu çalışır; kalırsa aynı profile tek onarım turu verilir.
 Test işten önce de kalıyorsa onarım yapılmaz; sonuçta test.broken_before görünür.
-Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla devam eder (task run hariç).
+Kota dolarsa iş, aynı sağlayıcının otomatik işaretli başka bir hesabıyla, yazılan dosyaların listesi verilerek devam eder (task run hariç).
+do planlayıcısı hata verirse planı başka bir hesap yapar. do kısa bir özet döndürür; new_tokens önbellekten okunmayan kısımdır.
 Bir yönetici ajan Accora'yı çağırıyorsa tek komut gönderip sonucu beklesin; status ile sürekli sorgulamasın.
 status çalışan iş için geçen süreyi (elapsed_s) ve o ana kadar yazılan dosyaları (written_files) gösterir.
 Komutları izin verilen proje klasöründen çalıştırın. Ağ çağrısı yalnızca görev gönderirken yapılır.";
@@ -70,6 +71,35 @@ pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&
         tail=rest;
     }
     Ok(tail)
+}
+
+// What the calling agent needs from a team, in one short answer: every extra line is read again on each of its turns.
+pub(crate) fn brief(v:&Value,cfg:&Config)->Value{
+    let name=|id:&Value|id.as_u64().and_then(|id|cfg.profile(id).ok()).map(|p|p.name.clone());
+    let cut=|t:&Value,n:usize|t.as_str().map(|s|{let end=s.floor_char_boundary(n.min(s.len()));if end<s.len(){format!("{}…",&s[..end])}else{s.into()}});
+    let new=|r:&Value|["input","output","cache_write"].iter().filter_map(|k|r[*k].as_u64()).sum::<u64>();
+    let mut rows=Vec::new();
+    for (i,r) in v["rows"].as_array().into_iter().flatten().enumerate() {
+        if r["state"]=="unused" || (i>0 && r["state"]=="blocked" && r["task"].is_null()) {continue}
+        let mut row=json!({"profile":name(&r["profile"]),"state":r["state"],"model_used":r["model_used"],"task":if i==0 {json!("plan")}else{json!(cut(&r["task"],240))},
+            "minutes":r["elapsed_ms"].as_u64().map(|n|(n as f64/6000.0).round()/10.0),"new_tokens":new(r),"cached_tokens":r["cache_read"],
+            "tests":r["tests"],"repair":r["repair"],"error":r["error"],"answer":cut(&r["answer"],700)});
+        if r["switched_from"].is_number() {row["switched_from"]=json!(name(&r["switched_from"]));}
+        if r["planner_from"].is_number() {row["switched_from"]=json!(name(&r["planner_from"]));}
+        if let Some(files)=r["changed"].as_array() {
+            row["changed"]=json!(files.iter().take(30).collect::<Vec<_>>());
+            if files.len()>30 {row["changed_count"]=json!(files.len());}
+        }
+        if let Some(steps)=r["plan_steps"].as_array() {
+            row["plan_steps"]=json!(steps.iter().map(|s|cut(s,120)).collect::<Vec<_>>());
+            row["steps_done"]=r["step"].clone();
+        }
+        row.as_object_mut().unwrap().retain(|_,v|!v.is_null());
+        rows.push(row);
+    }
+    let mut out=json!({"state":v["state"],"error":v["error"],"test":v["test"],"new_tokens":new(&v["total"]),"cached_tokens":v["total"]["cache_read"],"workers":rows});
+    out.as_object_mut().unwrap().retain(|_,v|!v.is_null());
+    out
 }
 
 pub fn cli(args:&[String])->Result<Value>{
@@ -129,10 +159,18 @@ pub fn cli(args:&[String])->Result<Value>{
         }
         // One entry for an agent: Accora picks the planner, the workers, the split, the steps and the models.
         "do" if args.len()>=2=>{
-            let busy=active_runs(&db)?;
+            // Wait here for a free slot, so the calling agent does not spend a turn on every retry.
+            let begun=now();
+            let busy=loop {
+                let busy=active_runs(&db)?;
+                let full=busy.len()>=cfg.parallel || (!busy.is_empty() && crate::checks::free_mb()<crate::checks::LOW_MEMORY_MB);
+                if !full || now().saturating_sub(begun)>=600 {break busy}
+                std::thread::sleep(std::time::Duration::from_secs(3));
+            };
             let used=|p:&Profile|[&p.quota.short,&p.quota.weekly].iter().filter_map(|w|w.as_ref().map(|l|l.used)).fold(0.0,f64::max);
-            let manager=accessible().filter(|p|p.provider=="Claude" && p.automatic && p.access.read && !busy.iter().any(|b|b.1==p.id))
-                .min_by(|a,b|used(a).total_cmp(&used(b))).ok_or("Planlama için bu projede otomatik işaretli bir Claude profili gerekli.")?.id;
+            let manager=accessible().filter(|p|matches!(p.provider.as_str(),"Claude"|"Codex"|"Gemini") && p.automatic && p.access.read && !busy.iter().any(|b|b.1==p.id))
+                .min_by(|a,b|(a.provider!="Claude").cmp(&(b.provider!="Claude")).then(used(a).total_cmp(&used(b))))
+                .ok_or("Bu projede boşta, otomatik işaretli bir Claude, Codex veya Gemini profili yok.")?.id;
             let mut t=crate::team::Team{project:project.id,manager,auto:true,edit:project.allow_edits,..Default::default()};
             t.workers=accessible().filter(|p|p.id!=manager && p.access.read &&
                 matches!(p.provider.as_str(),"Claude"|"Gemini"|"Codex"|"LMStudio")).map(|p|p.id).collect();
@@ -141,7 +179,11 @@ pub fn cli(args:&[String])->Result<Value>{
                 t.prompt.clear();
                 std::io::stdin().take(49153).read_to_string(&mut t.prompt).map_err(err)?;
             }
-            crate::team::run(&mut db,t,true)
+            // With one account there is nothing to divide: it does the whole job.
+            if t.workers.is_empty() {
+                return jobs::run_cli(&mut db,Request{project:t.project,profile:manager,edit:t.edit,prompt:t.prompt,..Default::default()})
+            }
+            Ok(brief(&crate::team::run(&mut db,t,true)?,&cfg))
         }
         "run"|"quick"|"ask"|"role"|"edit"|"manage" if args.len()>=3=>{
             let find=|name:&str|accessible().find(|p|same(&p.name,name)).map(|p|p.id).ok_or("Bu projede böyle bir profil yok.");

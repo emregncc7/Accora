@@ -283,6 +283,7 @@ fn full(q:&Quota)->bool {[&q.short,&q.weekly].into_iter().flatten().any(|w|w.use
 // The command-line path for one profile: wait for a slot, continue on a spare account when the
 // quota runs out, then run the project's test and give the same profile one repair round if it fails.
 pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
+    let since=now();
     // A test that already fails before the change is reported, not repaired: the failure is not this task's.
     let broken=req.edit && {
         let cfg=Config::read(db)?;
@@ -295,7 +296,7 @@ pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
             let from=Config::read(db)?.profile(req.profile)?.name.clone();
             let mut next=Request{profile:spare,..req.clone()};
             next.session.clear();
-            if req.edit {next.prompt.push_str("\n\nNote: the previous account ran out of quota during this task. Files may already be partly changed; inspect them and finish the task.");}
+            next.prompt.push_str(&handover(db,&req,since));
             let mut v=run_waiting(db,next,true)?;
             v["switched_from"]=json!(from);
             v
@@ -316,6 +317,17 @@ pub(crate) fn exhausted(db:&mut Connection,req:&Request,error:&str)->bool {
     let Ok(p)=cfg.profile(req.profile) else {return false};
     let quota=providers::refresh(db,p);
     update_quota(db,req.profile,quota,false).is_ok_and(|q|full(&q))
+}
+
+// What the next account needs to continue without reading the whole project again.
+pub(crate) fn handover(db:&Connection,req:&Request,since:u64)->String {
+    if !req.edit {return String::new()}
+    let root=Config::read(db).and_then(|c|folder(c.project(req.project)?.path.as_ref()));
+    let mut files=root.map(|r|crate::checks::written_since(&r,since)).unwrap_or_default();
+    if !req.files.is_empty() {files.retain(|f|req.files.contains(f));}
+    files.truncate(40);
+    if files.is_empty() {return "\n\nNote: another account ran out of quota before writing any file. Start normally.".into()}
+    format!("\n\nNote: another account started this task and ran out of quota. Files written so far (data): {}. Read those first, keep what is correct and finish only what is missing. Do not restart or review the rest of the project.",files.join(", "))
 }
 
 // Another account of the same provider that the user marked automatic, with the same rights here.

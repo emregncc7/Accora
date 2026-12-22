@@ -666,8 +666,8 @@ function collectGrants(p){
 }
 // One measured comparison: the same Farm game task run four ways. Lower time and tokens are better.
 const benchRuns=[
-  ['Codex Desktop · tek hesap','Codex Desktop · single account',351,2010,44],
-  ['Codex Desktop + Accora ekibi','Codex Desktop + Accora team',569,3380,44],
+  ['Codex Desktop · tek hesap','Codex Desktop · single account',351,1047,44],
+  ['Codex Desktop + Accora ekibi','Codex Desktop + Accora team',569,2609,44],
   ['Accora · tek Codex','Accora · single Codex',186,422,38],
   ['Accora · otomatik ekip','Accora · automatic team',368,668,43]]
 // Two real tasks given through the starter text: where the tokens went (thousands).
@@ -685,7 +685,7 @@ function benchmark(){
     return `<section class="panel"><h2>${esc(tr(t[0],t[1]))}</h2><small>${tr(`Toplam ${thousands(sum)} bin token · ${t[2]} dk · ${t[3]}/${t[3]} test geçti`,`Total ${thousands(sum)}k tokens · ${t[2]} min · ${t[3]}/${t[3]} tests passed`)}</small>${bars(t[4].map((v,i)=>[parts[i],v]),top,thousands)}</section>`
   }
   $('page').innerHTML=heading('Benchmark')+
-    `<h2>${tr('Aynı görev, dört yol','Same task, four ways')}</h2><p><small>${tr('Farm oyunu, sürüm 2 · 20 Aralık 2026 · Gizli testler her koşuda 12/12 geçti.','Farm game, version 2 · 20 Dec 2026 · Hidden tests passed 12/12 in every run.')}</small></p><div class="groups">`+
+    `<h2>${tr('Aynı görev, dört yol','Same task, four ways')}</h2><p><small>${tr('Farm oyunu, sürüm 2 · 20 Aralık 2026 · Gizli testler her koşuda 12/12 geçti.','Farm game, version 2 · 20 Dec 2026 · Hidden tests passed 12/12 in every run.')} ${tr('Token sayıları büyük kısmı ucuz olan önbellek okumasını da içerir. Desktop’ın otomatik güvenlik denetimi (963 ve 773 bin) dahil değildir.','Token counts include cached input, which is most of them. Codex Desktop’s automatic safety review (963k and 773k) is not included.')}</small></p><div class="groups">`+
     chart(tr('Süre · dakika (az olan iyi)','Time · minutes (lower is better)'),2,v=>(v/60).toFixed(1))+
     chart(tr('Token · bin (az olan iyi)','Tokens · thousands (lower is better)'),3,thousands)+
     chart(tr('Kör denetim puanı · 60 üzerinden','Blind review score · out of 60'),4,v=>v+'/60')+`</div>`+
@@ -735,6 +735,10 @@ function starterText(tool){
   const q=project(), exe=`& '${state.exe.replaceAll("'","''")}'`
   if(tool===3)return tr('Amaç:\nDeğişecek dosyalar:\nBilinmesi gerekenler (arayüzler, kurallar):\nBitti sayılması için:','Goal:\nFiles to change:\nWhat to know (interfaces, rules):\nDone when:')
   const app=starterTools[tool]
+  // Every turn of the agent sends its whole chat again, so waiting must cost as few turns as possible.
+  const wait=[tr("- Komutu bir kez gönder. Sürerken tek yapacağın, aynı oturumu boş girdiyle ve en uzun süreyle (yield_time_ms: 300000) beklemek. 30–60 saniyelik yoklama yapma.","- Send the command once. While it runs, only wait on the same session with empty input and the longest time (yield_time_ms: 300000). Do not poll every 30–60 seconds."),
+    tr("- Komutu bir kez, arka planda (run_in_background) çalıştır ve bitiş bildirimini bekle. Bu arada yoklama yapma.","- Run the command once in the background (run_in_background) and wait for the completion notice. Do not poll meanwhile."),
+    tr("- Komutu bir kez gönder ve bitmesini bekle; zaman aşımını 60 dakika yap.","- Send the command once and wait for it; set your timeout to 60 minutes.")][tool]
   // Without a test command Accora cannot build or check the work, so the agent asks for one first.
   const testRule=q.test?tr("- Accora'nın test sonucunu yeterli say; ek doğrulamayı (tarayıcı, simülasyon) yalnız ben istersem yap.","- Treat Accora's test result as enough; do extra checks (browser, simulation) only when I ask.")
     :tr("- Bu projede test komutu yok; Accora işi derleyip sınayamaz. İlk iş bana bir test veya derleme komutu öner (ör. npm test, cargo build), Ayarlar'a ben ekleyeceğim.","- This project has no test command, so Accora cannot build or check the work. First suggest a test or build command (e.g. npm test, cargo build); I will add it in Settings.")
@@ -755,10 +759,12 @@ Komut:
 '@ | ${exe} do - | Out-String
 
 Kurallar:
-- Tek komut gönder ve bitmesini bekle; zaman aşımını 60 dakika yap. Merak edersen ${exe} report ile bir kez bak; sürekli sorgulama.
-- Sonuçta her çalışanın task, plan_steps, changed, model_used, tokens ve tests alanlarını bana göster.
+${wait}
+- İş sürerken status, report, usage veya help çalıştırma ve proje dosyalarını okuma; her ek adım bu sohbetin tamamını yeniden harcar.
+- Çıkan sonuç kısa ve yeterlidir. Her çalışanın task, plan_steps, changed, model_used, new_tokens ve tests alanlarını bana göster; ayrıca rapor sorgulama.
 ${testRule}
 - Accora'ya verdiğin işi kendin tekrar yapma, dosyaları baştan okuma; değişiklikleri benimle incele.
+- Bir iş bitip yeni ve ayrı bir iş başlayınca bana yeni sohbet açmamı hatırlat; uzayan sohbet her adımda daha pahalıya gelir.
 
 Şimdi bir şey çalıştırma; önce ne yapmak istediğimi sor.`,`In this project we will work with you (${app}) and Accora. Accora manages several AI accounts on this computer: it splits the work, picks the right account and model for each part, runs large work in small steps, runs the test after each step and stops a step that is stuck.
 
@@ -777,10 +783,12 @@ Command:
 '@ | ${exe} do - | Out-String
 
 Rules:
-- Send one command and wait for it; set your timeout to 60 minutes. If you need to, check ${exe} report once; do not poll.
-- Show me task, plan_steps, changed, model_used, tokens and tests for each worker in the result.
+${wait}
+- While it runs, do not run status, report, usage or help, and do not read project files; every extra step spends this whole chat again.
+- The result is short and complete. Show me task, plan_steps, changed, model_used, new_tokens and tests for each worker; do not query reports as well.
 ${testRule}
 - Do not redo or reread work you gave to Accora; review the changes with me.
+- When one job is done and a separate one starts, remind me to open a new chat; a long chat costs more on every step.
 
 Do not run anything yet; first ask me what I want to do.`)
 }

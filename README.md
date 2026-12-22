@@ -21,9 +21,11 @@ Manage multiple Codex, Claude and Gemini accounts alongside local LM Studio mode
 
 ## Benchmark
 
-**12/12 hidden tests with about one-fifth the tokens.** One Codex worker in Accora used 422k tokens against 2.01M for Codex Desktop alone. The worker scored a little lower in code review, 38/60 versus 44/60.
+**12/12 hidden tests with 60% fewer tokens.** One Codex worker in Accora used 422k tokens against 1.05M for Codex Desktop alone. The worker scored a little lower in code review, 38/60 versus 44/60.
 
 Each setup ran once on the same PC (Ryzen 5 5600, 16 GB RAM) to extend a small browser-based farming game. These results describe that task alone.
+
+Most of these tokens are cached input: the agent sends its whole chat again on every turn. Without the cache, the single worker used 48k new tokens and Codex Desktop 73k. Codex Desktop’s automatic safety review (963k and 773k tokens) is not included. The combined run cost the most because the Desktop agent polled every 30–60 seconds while it waited. `accora do` now returns one short result, and the starter text tells the agent to wait instead.
 
 ![Tokens, minutes and review scores by run](docs/readme-bench.svg)
 
@@ -31,8 +33,8 @@ Each setup ran once on the same PC (Ryzen 5 5600, 16 GB RAM) to extend a small b
 | --- | ---: | ---: | ---: | ---: |
 | Accora, one Codex worker | 3.1 min | 422k | 12/12 | 38/60 |
 | Accora, automatic team | 6.1 min | 668k | 12/12 | 43/60 |
-| Codex Desktop alone | 5.9 min | 2.01M | 12/12 | 44/60 |
-| Codex Desktop + Accora | 9.5 min | 3.38M | 12/12 | 44/60 |
+| Codex Desktop alone | 5.9 min | 1.05M | 12/12 | 44/60 |
+| Codex Desktop + Accora | 9.5 min | 2.61M | 12/12 | 44/60 |
 
 ### Two follow-ups on the same game
 

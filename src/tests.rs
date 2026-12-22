@@ -1144,6 +1144,43 @@ fn a_used_up_account_hands_over_only_to_an_automatic_one() {
 }
 
 #[test]
+fn the_next_account_learns_which_files_were_written() {
+    let dir = env::temp_dir().join(format!("accora-handover-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let db = memory();
+    let mut cfg = Config::default();
+    cfg.projects.push(Project { id: 9, path: dir.display().to_string(), allow_edits: true, ..Default::default() });
+    cfg.next = 10;
+    cfg.write(&db).unwrap();
+    let since = now();
+    let req = Request { project: 9, profile: 1, edit: true, prompt: "x".into(), ..Default::default() };
+    assert!(jobs::handover(&db, &req, since).contains("before writing any file"));
+    std::fs::write(dir.join("a.js"), "a").unwrap();
+    std::fs::write(dir.join("b.js"), "b").unwrap();
+    assert!(jobs::handover(&db, &req, since).contains("a.js, b.js"));
+    assert!(!jobs::handover(&db, &Request { files: vec!["a.js".into()], ..req.clone() }, since).contains("b.js"));
+    assert!(jobs::handover(&db, &Request { edit: false, ..req }, since).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn the_calling_agent_gets_a_short_team_result() {
+    let mut cfg = Config::default();
+    cfg.profiles.push(Profile { id: 1, name: "Plan".into(), ..Default::default() });
+    cfg.profiles.push(Profile { id: 2, name: "Yazar".into(), ..Default::default() });
+    let files: Vec<String> = (0..77).map(|i| format!("f{i}")).collect();
+    let v = serde_json::json!({"state":"finished","total":{"input":40,"output":10,"cache_read":900},"rows":[
+        {"profile":1,"state":"finished","before":{"short":1},"elapsed_ms":60000},
+        {"profile":2,"state":"finished","task":"iş","answer":"ş".repeat(5000),"changed":files,"plan_steps":["bir"],"step":1,"switched_from":1,"resources":{"cpu_ms":1}},
+        {"profile":3,"state":"unused"}]});
+    let b = crate::commands::brief(&v, &cfg);
+    assert_eq!((b["new_tokens"].as_u64(), b["cached_tokens"].as_u64()), (Some(50), Some(900)));
+    assert_eq!(b["workers"].as_array().unwrap().len(), 2);
+    assert_eq!((b["workers"][1]["profile"].as_str(), b["workers"][1]["switched_from"].as_str(), b["workers"][1]["changed_count"].as_u64()), (Some("Yazar"), Some("Plan"), Some(77)));
+    assert!(b.to_string().len() < 2000 && b["workers"][1]["resources"].is_null());
+}
+
+#[test]
 fn a_test_that_failed_before_the_change_is_not_repaired() {
     let mut db = memory();
     let mut cfg = Config::default();

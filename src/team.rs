@@ -218,7 +218,28 @@ fn quota_change(a:&Value,b:&Value,key:&str)->Value{
     }
 }
 
+const INELIGIBLE:&str="Güncel kota veya yedek sınırı uygun değil.";
+
+// When the account is used up, or another chat took it before this task started, one other
+// automatic account of the same provider continues with a note of the files already written.
 fn invoke(db:&mut Connection,req:Request,external:bool,mut row:Value)->Value{
+    let since=now();
+    let first=invoke_once(db,req.clone(),external,row.clone());
+    if first["state"]!="failed" {return first}
+    let error=first["error"].as_str().unwrap_or_default();
+    let taken=row["auto"]==true && !first["run"].is_number() && (error==INELIGIBLE || error.contains("çalışıyor"));
+    if !taken && !jobs::exhausted(db,&req,error) {return first}
+    let Ok(Some(spare))=jobs::spare(db,&req) else {return first};
+    let mut next=Request{profile:spare,..req.clone()};
+    if first["run"].is_number() {next.prompt.push_str(&jobs::handover(db,&req,since));}
+    row["profile"]=json!(spare);
+    let mut last=combined(&first,invoke_once(db,next,external,row));
+    last["switched_from"]=json!(req.profile);
+    if first["run"].is_number() && !first["tokens"].is_number() {last["missing_usage"]=json!(true);}
+    last
+}
+
+fn invoke_once(db:&mut Connection,req:Request,external:bool,mut row:Value)->Value{
     let start=Instant::now();
     let result=(||{
         check(db,req.batch)?;
@@ -226,7 +247,7 @@ fn invoke(db:&mut Connection,req:Request,external:bool,mut row:Value)->Value{
         row["before"]=quota(db,&req,external)?;
         if row["auto"]==true {
             let cfg=Config::read(db)?;
-            if !eligible(cfg.profile(req.profile)?,cfg.reserve){return Err("Güncel kota veya yedek sınırı uygun değil.".into())}
+            if !eligible(cfg.profile(req.profile)?,cfg.reserve){return Err(INELIGIBLE.into())}
         }
         let result=jobs::measured(db,&req,external,None,&mut row);
         if row["run"].is_number() && check(db,req.batch).is_ok() {
@@ -388,7 +409,6 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
     if team.auto {
         planner(&team,&cfg)?;
         let busy=active_runs(db)?;
-        jobs::choose(&cfg,cfg.project(team.project)?,&Request{profile:team.manager,project:team.project,..Default::default()},&busy)?;
         if matches!(report(db,team.project)?["state"].as_str(),Some("running"|"stopping")){return Err("Ekip zaten çalışıyor.".into())}
         // A local model joins automatic teams only while LM Studio has a model loaded.
         let local=crate::local::ready();
@@ -399,6 +419,14 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
         }
         let current=Config::read(db)?;
         team.workers.retain(|id|current.profile(*id).is_ok_and(|p|eligible(p,current.reserve)));
+        // Another account plans when the chosen one is already busy or used up.
+        let project=current.project(team.project)?;
+        let ask=Request{profile:team.manager,project:team.project,..Default::default()};
+        if let Err(e)=jobs::choose(&current,project,&ask,&busy) {
+            let next=team.workers.iter().position(|&id|team.workers.len()>1 && current.profile(id).is_ok_and(can_plan) &&
+                jobs::choose(&current,project,&Request{profile:id,..ask.clone()},&busy).is_ok()).ok_or(e)?;
+            team.manager=team.workers.remove(next);
+        }
         if team.workers.is_empty(){return Err("Kota yedeğini koruyan uygun otomatik çalışan yok.".into())}
     }
     let test=if team.edit {cfg.project(team.project)?.test.clone()} else {String::new()};
@@ -418,6 +446,8 @@ pub fn run(db:&mut Connection,mut team:Team,external:bool)->Result<Value>{
     }
     Ok(result)
 }
+
+fn can_plan(p:&Profile)->bool{matches!(p.provider.as_str(),"Claude"|"Codex"|"Gemini")}
 
 fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)->Result<Value>{
     let started=now();
@@ -443,11 +473,34 @@ fn execute(db:&mut Connection,team:Team,call:impl Fn(Request,Value)->Value+Sync)
     let snapshot=|rows:&[Value],state:&str|summary(id,started,state,rows,team.budget);
     save(&tx,&snapshot(&rows,"running"))?;
     tx.commit().map_err(err)?;
-    rows[0]=call(manager,rows[0].take());
-    let raw=rows[0]["answer"].take();
+    // Planning writes nothing, so in automatic teams up to two other accounts may repeat a failed plan.
+    let mut planners=vec![team.manager];
+    if team.auto {
+        let mut others:Vec<_>=team.workers.iter().filter_map(|id|cfg.profile(*id).ok()).filter(|p|can_plan(p)).collect();
+        others.sort_by_key(|p|p.provider!="Claude");
+        planners.extend(others.iter().take(2).map(|p|p.id));
+    }
+    let mut tasks=Err("Yönetici görevi tamamlanamadı.".to_string());
+    for (k,&profile) in planners.iter().enumerate() {
+        let provider=&cfg.profile(profile)?.provider;
+        let mut req=Request{profile,..manager.clone()};
+        if provider!="Claude" {req.quick=false;req.system="";}
+        let row=json!({"profile":profile,"provider":provider,"state":"running","effort":req.effort});
+        let mut done=call(req,row);
+        let raw=done["answer"].take();
+        let raw=raw.as_str().unwrap_or_default();
+        tasks=if done["state"]=="finished" {plan(raw,&team,&cfg)}
+            else {Err(format!("Yönetici görevi tamamlanamadı. {}",done["error"].as_str().unwrap_or_default()).trim().to_string())};
+        if k>0 {
+            done=combined(&rows[0],done);
+            done["planner_from"]=json!(team.manager);
+        }
+        rows[0]=done;
+        // An empty plan means the job itself is not possible.
+        if tasks.is_ok() || raw.trim()=="[]" || check(db,id).is_err() {break}
+    }
     let outcome=(||->Result<()>{
-        if rows[0]["state"]!="finished" {return Err("Yönetici görevi tamamlanamadı.".into())}
-        let tasks=plan(raw.as_str().unwrap_or_default(),&team,&cfg)?;
+        let tasks=tasks?;
         for row in rows.iter_mut().skip(1){row["state"]=json!("unused");}
         for t in &tasks {
             let row=&mut rows[t.worker];
@@ -732,6 +785,37 @@ mod tests {
         assert!(!saved.to_string().contains("private"));
         assert_eq!(saved["total"],r["total"]);
         assert!(report(&db,22).unwrap().is_null());
+    }
+
+    #[test]
+    fn another_account_plans_when_the_first_one_fails(){
+        let trial=|auto:bool,answer:&'static str|{
+            let (mut db,mut team,_)=example();
+            team.auto=auto;
+            team.workers.truncate(3);
+            let asked=std::sync::Mutex::new(Vec::new());
+            let r=execute(&mut db,team,|req,mut row|{
+                row["tokens"]=json!(10);
+                row["state"]=json!("finished");
+                if req.prompt.starts_with("Plan only.") {
+                    asked.lock().unwrap().push(req.profile);
+                    if req.profile==1 {row["state"]=json!("failed");row["error"]=json!("private1 zaten çalışıyor.");}
+                    else {row["answer"]=json!(answer);}
+                }
+                row
+            }).unwrap();
+            (r,asked.into_inner().unwrap())
+        };
+        // Account 3 (worker 2) is the only Claude account here, so it plans next and still works afterwards.
+        let (r,asked)=trial(true,r#"[{"worker":2,"task":"read"}]"#);
+        assert_eq!(asked,[1,3]);
+        assert_eq!((r["state"].as_str(),r["rows"][0]["profile"].as_u64(),r["rows"][0]["planner_from"].as_u64(),r["total"]["tokens"].as_u64()),(Some("finished"),Some(3),Some(1),Some(30)));
+        // Every planner failing ends with the reason; a team chosen by hand keeps its planner.
+        let (r,asked)=trial(true,"no plan");
+        assert_eq!((asked.len(),r["state"].as_str()),(3,Some("failed")));
+        let (r,asked)=trial(false,"[]");
+        assert_eq!(asked,[1]);
+        assert!(r["error"].as_str().unwrap().contains("zaten çalışıyor"));
     }
 
     #[test]

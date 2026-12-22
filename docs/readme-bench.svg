@@ -8,14 +8,14 @@
 <text x="40" y="277" fill="#f3f5f8" font-size="21" font-weight="500">Desktop + Accora</text>
 <text x="285" y="61" fill="#adb6c5" font-size="21" font-weight="500">Tokens</text>
 <path d="M285 83v205" fill="none" stroke="#515966" stroke-width="2" stroke-linejoin="round"/>
-<rect x="285" y="99" width="21" height="18" rx="3" fill="#62edca" stroke="none"/>
-<text x="316" y="115" fill="#f3f5f8" font-size="20" font-weight="600">422k</text>
-<rect x="285" y="153" width="34" height="18" rx="3" fill="#38bba1" stroke="none"/>
-<text x="329" y="169" fill="#f3f5f8" font-size="20" font-weight="600">668k</text>
-<rect x="285" y="207" width="101" height="18" rx="3" fill="#ffd166" stroke="none"/>
-<text x="396" y="223" fill="#f3f5f8" font-size="20" font-weight="600">2.01M</text>
+<rect x="285" y="99" width="27" height="18" rx="3" fill="#62edca" stroke="none"/>
+<text x="322" y="115" fill="#f3f5f8" font-size="20" font-weight="600">422k</text>
+<rect x="285" y="153" width="44" height="18" rx="3" fill="#38bba1" stroke="none"/>
+<text x="339" y="169" fill="#f3f5f8" font-size="20" font-weight="600">668k</text>
+<rect x="285" y="207" width="68" height="18" rx="3" fill="#ffd166" stroke="none"/>
+<text x="363" y="223" fill="#f3f5f8" font-size="20" font-weight="600">1.05M</text>
 <rect x="285" y="261" width="170" height="18" rx="3" fill="#adb6c5" stroke="none"/>
-<text x="465" y="277" fill="#f3f5f8" font-size="20" font-weight="600">3.38M</text>
+<text x="465" y="277" fill="#f3f5f8" font-size="20" font-weight="600">2.61M</text>
 <text x="558" y="61" fill="#adb6c5" font-size="21" font-weight="500">Minutes</text>
 <path d="M558 83v205" fill="none" stroke="#515966" stroke-width="2" stroke-linejoin="round"/>
 <rect x="558" y="99" width="53" height="18" rx="3" fill="#62edca" stroke="none"/>

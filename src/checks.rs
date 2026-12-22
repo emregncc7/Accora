@@ -4,7 +4,7 @@ use std::{collections::HashMap, io::Read, os::windows::process::CommandExt, path
     process::{Command,Stdio}, time::{Duration,Instant,SystemTime}};
 
 type Prints=HashMap<PathBuf,(u64,SystemTime)>;
-const SKIP:[&str;6]=[".git","node_modules","target","dist","build",".venv"];
+const SKIP:[&str;10]=[".git","node_modules","target","dist","build",".venv","__pycache__",".pytest_cache",".mypy_cache",".ruff_cache"];
 
 // Size and time of project files, so writes made through a provider's shell are reported too.
 pub fn fingerprint(root:&Path)->Prints {

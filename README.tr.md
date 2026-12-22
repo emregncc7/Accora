@@ -21,9 +21,11 @@ Tek bir Windows masaüstü uygulaması ve komut satırı aracıyla birden fazla 
 
 ## Performans karşılaştırması
 
-**Yaklaşık beşte bir token tüketimiyle 12 gizli testin tamamı geçti.** Accora’da tek bir Codex çalışanı 422 bin, tek başına Codex Desktop ise 2,01 milyon token kullandı. Tek çalışanın kod inceleme puanı biraz daha düşüktü (38/60 ve 44/60).
+**%60 daha az tokenla 12 gizli testin tamamı geçti.** Accora’da tek bir Codex çalışanı 422 bin, tek başına Codex Desktop ise 1,05 milyon token kullandı. Tek çalışanın kod inceleme puanı biraz daha düşüktü (38/60 ve 44/60).
 
 Her yapılandırmayı aynı bilgisayarda (Ryzen 5 5600, 16 GB RAM) bir kez denedik. Görev, tarayıcıda çalışan küçük bir çiftlik oyununu geliştirmekti. Sonuçlar yalnızca bu görevi yansıtıyor.
+
+Bu tokenların çoğu önbellekten okunur: ajan her adımda sohbetin tamamını yeniden gönderir. Önbellek hariç tek çalışan 48 bin, Codex Desktop 73 bin yeni token kullandı. Codex Desktop’ın otomatik güvenlik denetimi (963 ve 773 bin token) tabloya dahil değildir. En pahalı koşu ikisinin birlikte çalıştığı koşuydu, çünkü Desktop ajanı beklerken 30–60 saniyede bir yoklama yaptı. Artık `accora do` tek bir kısa sonuç döndürür, başlangıç metni de ajana yoklamak yerine beklemesini söyler.
 
 ![Her denemenin token tüketimi, süresi ve inceleme puanı](docs/readme-bench.svg)
 
@@ -31,8 +33,8 @@ Her yapılandırmayı aynı bilgisayarda (Ryzen 5 5600, 16 GB RAM) bir kez dened
 | --- | ---: | ---: | ---: | ---: |
 | Accora, tek Codex çalışanı | 3,1 dk | 422 bin | 12/12 | 38/60 |
 | Accora, otomatik ekip | 6,1 dk | 668 bin | 12/12 | 43/60 |
-| Yalnızca Codex Desktop | 5,9 dk | 2,01 milyon | 12/12 | 44/60 |
-| Codex Desktop + Accora | 9,5 dk | 3,38 milyon | 12/12 | 44/60 |
+| Yalnızca Codex Desktop | 5,9 dk | 1,05 milyon | 12/12 | 44/60 |
+| Codex Desktop + Accora | 9,5 dk | 2,61 milyon | 12/12 | 44/60 |
 
 ### Aynı oyunda iki ek görev
 
