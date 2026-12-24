@@ -114,7 +114,6 @@ pub struct Config {
     pub next: u64,
     pub profiles: Vec<Profile>,
     pub projects: Vec<Project>,
-    pub parallel: usize,
     pub external: bool,
     pub history: usize,
     pub language: String,
@@ -127,7 +126,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self { revision: 0, next: 1, profiles: vec![], projects: vec![],
-               parallel: 2, external: false, history: 50, language:"tr".into(), still:false, open_new:false }
+               external: false, history: 50, language:"tr".into(), still:false, open_new:false }
     }
 }
 
@@ -199,7 +198,7 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
-        if !(1..=8).contains(&self.parallel) || self.history>500 {
+        if self.history>500 {
             return Err("Geçersiz kaynak ayarı.".into());
         }
         for (i,p) in self.profiles.iter().enumerate() {

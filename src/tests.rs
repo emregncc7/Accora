@@ -798,30 +798,30 @@ fn quota_refresh_does_not_block_an_open_settings_page() {
     let quota = Quota { weekly: Some(Limit { used: 40.0, reset: 9 }), ..Default::default() };
     jobs::update_quota(&mut db, 1, Ok(quota), false).unwrap();
     let mut edited = page.clone();
-    edited.parallel = 6;
+    edited.history = 6;
     let saved = edited.save(&mut db).unwrap();
-    assert_eq!(saved.parallel, 6);
+    assert_eq!(saved.history, 6);
     assert_eq!(saved.profiles[0].quota.weekly.as_ref().unwrap().used, 40.0);
 }
 #[test]
-fn a_full_slot_waits_and_a_spent_failure_is_not_retried() {
+fn low_memory_waits_and_a_spent_failure_is_not_retried() {
     let mut db = database(std::path::Path::new(":memory:")).unwrap();
     let mut calls = 0;
     let v = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 60, |_, _, _| {
         calls += 1;
-        if calls < 2 { Err(jobs::LIMIT.to_string()) } else { Ok(json!({"state":"finished"})) }
+        if calls < 2 { Err(jobs::MEMORY.to_string()) } else { Ok(json!({"state":"finished"})) }
     }).unwrap();
     assert_eq!((calls, &v["state"]), (2, &json!("finished")));
     assert!(v["waited"].as_u64().unwrap() >= 1);
     calls = 0;
     let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 60, |_, _, _| {
         calls += 1;
-        Err(format!("{} Harcanan: 50 token.", jobs::LIMIT))
+        Err(format!("{} Harcanan: 50 token.", jobs::MEMORY))
     }).unwrap_err();
     assert_eq!(calls, 1);
     assert!(e.ends_with("50 token."));
-    let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 0, |_, _, _| Err(jobs::LIMIT.to_string())).unwrap_err();
-    assert!(e.starts_with(jobs::LIMIT) && e.contains("beklendi"));
+    let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 0, |_, _, _| Err(jobs::MEMORY.to_string())).unwrap_err();
+    assert!(e.starts_with(jobs::MEMORY) && e.contains("beklendi"));
 }
 #[test]
 fn host_checks_see_shell_writes() {

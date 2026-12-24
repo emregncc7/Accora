@@ -202,7 +202,6 @@ const translations = {
   "Select a folder and a unique project name.": ["Elige una carpeta y un nombre de proyecto único.","Wähle einen Ordner und einen eindeutigen Projektnamen.","Choisissez un dossier et un nom de projet unique."],
   "Appearance": ["Apariencia","Darstellung","Apparence"],
   "Animate ASCII kittens": ["Animar los gatitos ASCII","ASCII-Kätzchen animieren","Animer les chatons ASCII"],
-  "Concurrent task limit": ["Límite de tareas simultáneas","Gleichzeitige Aufgaben","Tâches simultanées max."],
   "Local data": ["Datos locales","Lokale Daten","Données locales"],
   "Task records to retain": ["Registros de tareas que conservar","Gespeicherte Aufgabeneinträge","Tâches à conserver"],
   "Accora does not store message text in its database. Daily token counts are kept for up to 7 days. Provider tools may retain history and sessions.": ["Accora no guarda los mensajes en su base de datos. Los totales diarios de tokens se conservan hasta 7 días. Las herramientas del proveedor pueden guardar sesiones e historial.","Accora speichert keine Nachrichtentexte in der Datenbank. Tagessummen für Tokens bleiben bis zu 7 Tage erhalten. Anbieterwerkzeuge können Verlauf und Sitzungen speichern.","Accora ne conserve pas le texte des messages dans sa base. Les totaux quotidiens de tokens sont conservés jusqu’à 7 jours. Les outils des fournisseurs peuvent conserver les sessions et l’historique."],

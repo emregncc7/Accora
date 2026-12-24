@@ -15,7 +15,7 @@ edit ve run için seçenekler
   --effort low|medium|high|xhigh    Düşünme seviyesi
   --file <yol>                      edit yalnız bu dosyalara yazar (tekrarlanabilir). LM Studio için zorunlu
 Aynı anda birden çok hesap çalışabilir: her biri için ayrı komut gönder ve farklı dosyalar ver.
-Komut iş bitince tek JSON sonuç yazar. Sınır doluysa en fazla 10 dakika boş yer bekler.
+Komut iş bitince tek JSON sonuç yazar. Bellek azsa en fazla 10 dakika bekler.
 Kotası dolan hesabın işi, aynı sağlayıcının kotası uygun başka hesabıyla kaldığı yerden sürer.
 Klasör Accora'da yoksa ilk komut kullanıcıya bir onay penceresi açar.";
 
@@ -73,7 +73,7 @@ fn profiles(project:&Project,cfg:&Config,busy:&[(u64,u64)])->Value{
         if let Some(e)=&p.quota.error {row["quota_error"]=json!(e);}
         rows.push(row);
     }
-    json!({"project":project.name,"profiles":rows,"models":models,"parallel":cfg.parallel})
+    json!({"project":project.name,"profiles":rows,"models":models})
 }
 
 pub fn cli(args:&[String])->Result<Value>{

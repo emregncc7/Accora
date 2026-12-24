@@ -132,7 +132,6 @@ function localizedError(error){
     'Seçilen profilin kotası dolu. Görev durduruldu.':'Selected profile has reached its quota. Task stopped.',
     'Görev durduruldu.':'Task stopped.',
     'Profil bu projeye kapalı.':'Profile does not have access to this project.',
-    'Eş zamanlı görev sınırına ulaşıldı.':'Concurrent task limit reached.',
     'Bellek az. Çalışan bir görevin bitmesi gerekiyor.':'Low memory. Wait for a running task to finish.'
   }
   const msg=String(error)
@@ -662,7 +661,6 @@ function settings(){
         ${toggle('motion',tr('ASCII kedi animasyonu','Animate ASCII kittens'),!cfg.still)}
       </section>
       <section class="panel"><h2 class="row">${icon('people')} ${tr('Görevler','Tasks')}</h2>
-        ${number('parallel',tr('Eş zamanlı görev sınırı','Concurrent task limit'),cfg.parallel,1,8)}
         ${toggle('open-new',tr('Yeni projeler ve profiller tam yetkiyle gelsin','New projects and profiles start with full authority'),cfg.open_new)}
         <small>${tr('Açıkken yeni eklenen projede hesaplar dosya yazabilir ve komut çalıştırabilir. Var olan projelerin izinleri kendi sayfalarındadır.','When on, accounts may write files and run commands in newly added projects. Existing projects keep their permissions on their own pages.')}</small></section>
       <section class="panel"><h2 class="row">${icon('term')} Claude / Codex Desktop</h2>
@@ -823,7 +821,7 @@ function preview(){
   }))
   const projects=['Sample Lab','Demo Web','Demo API'].map((name,i)=>({id:21+i,name,path:tr('Örnek klasör','Sample folder'),external:false}))
   demo=true
-  use({config:{profiles,projects,language:cfg.language,still:cfg.still,parallel:2,history:50,external:false},
+  use({config:{profiles,projects,language:cfg.language,still:cfg.still,history:50,external:false},
     tools:{Codex:true,Claude:true,Gemini:true,Git:true},runs:[],
     counts:Object.fromEntries(profiles.slice(0,10).map(({id})=>[id,{input:12400*id,output:2130*id,read:25000*id,write:0}]))})
   go('home')
@@ -871,7 +869,7 @@ async function act(action,id){
     case 'save-settings':
       for(const el of document.querySelectorAll('input[type=number]'))if(!el.reportValidity())return
       await save(c=>{
-        for(const field of ['parallel','history']) c[field]=+$(field).value
+        c.history=+$('history').value
         c.language=$('language').value
         c.still=!$('motion').checked
         c.open_new=$('open-new').checked
