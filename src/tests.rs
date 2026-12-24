@@ -945,5 +945,5 @@ fn the_calling_agent_gets_a_short_result() {
 fn the_desktop_note_names_this_program_and_starts_as_a_skill() {
     let text = crate::skill::text("C:\\it's\\accora.exe");
     assert!(text.starts_with("---\nname: accora\ndescription: "));
-    assert!(text.contains("& 'C:\\it''s\\accora.exe' profiles") && text.contains("Accora'daki profilleri kullan") && text.contains("$OutputEncoding="));
+    assert!(text.contains("& 'C:\\it''s\\accora.exe' profiles") && text.contains("Accora'ya yaptır") && text.contains("$OutputEncoding="));
 }

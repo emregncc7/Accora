@@ -85,6 +85,8 @@ pub fn cli(args:&[String])->Result<Value>{
         _=>false,
     };
     if !known {return Err(HELP.into())}
+    // Accounts at work can read the same note; a task must not hand itself on.
+    if env::var_os(providers::IN_TASK).is_some() {return Err("Bu görev zaten Accora üzerinden sana verildi. Kendin yap.".into())}
     let mut db=open()?;
     let dir=env::current_dir().map_err(err)?;
     let mut cfg=Config::read(&db)?;
@@ -206,7 +208,7 @@ pub fn dispatch(action:&str,data:Value)->Result<Value>{
             snapshot(&db)
         }
         "run"=>jobs::run(&mut db,serde_json::from_value(data).map_err(err)?,false),
-        // One switch for the user: the desktop apps may run Accora here, and know how to.
+        // One switch for the user: other apps may run Accora here, and know how to.
         "introduce"=>{
             let on=data["on"]==true;
             crate::skill::set(on)?;

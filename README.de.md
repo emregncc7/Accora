@@ -5,13 +5,13 @@
 ![Accora](docs/accora.svg)
 
 <h1 align="center">Accora</h1>
-Accora verwaltet deine Konten für Codex, Claude, Gemini, LM Studio und DeepSeek unter Windows in getrennten Profilen und zeigt die Nutzungslimits an.
+Mit Accora kann jede KI-App auf deinem Windows-PC Aufgaben an Codex, Claude, Gemini oder ein lokales LM-Studio-Modell geben. Melde dich bei jeder KI einmal an und sag dann einfach „Lass das Accora machen“. Accora hält deine Konten getrennt und zeigt ihre Nutzungslimits an. Auch DeepSeek wird unterstützt.
 
 ## So funktioniert’s
 
-1. Füge deine Profile hinzu und melde dich an.
-2. Klicke auf der Startseite einmal auf **Claude und Codex vorstellen**. Accora legt im `skills`-Ordner jeder installierten App eine kurze Anleitung ab und aktiviert lokale Befehle.
-3. Schreibe in einem neuen Chat in Claude Desktop oder Codex Desktop „Verwende die Profile in Accora“. Die App überträgt den Konten Änderungen mit `accora edit` und reine Leseanfragen mit `accora run`. Beim ersten Befehl in einem neuen Ordner öffnet sich ein Fenster zur Freigabe.
+1. Lege für jede KI, die du nutzt, ein Profil an und melde dich einmal an.
+2. Klicke auf der Startseite einmal auf **Meinen Apps vorstellen**. Accora legt eine kurze Anleitung in den `skills`-Ordnern ab, die Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity und Windsurf lesen, und aktiviert lokale Befehle.
+3. Schreibe dort in einem neuen Chat „Lass das Accora machen“. Die App überträgt Änderungen mit `accora edit` und reine Leseanfragen mit `accora run`. Beim ersten Befehl in einem neuen Ordner öffnet sich ein Fenster zur Freigabe. Die App muss Befehle auf deinem PC ausführen können: In Claude Desktop geht das im Tab „Code“, nicht in „Chat“ und „Cowork“.
 
 Mehrere Konten können gleichzeitig an verschiedenen Dateien arbeiten. Ist ein Kontingent erschöpft, setzt ein anderes Konto desselben Anbieters die Arbeit an derselben Stelle fort, sofern es noch Kontingent hat und die Übernahme erlaubt ist.
 

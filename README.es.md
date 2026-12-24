@@ -5,13 +5,13 @@
 ![Accora](docs/accora.svg)
 
 <h1 align="center">Accora</h1>
-Accora guarda tus cuentas de Codex, Claude, Gemini, LM Studio y DeepSeek en perfiles separados en Windows y muestra sus límites de uso.
+Con Accora, cualquier aplicación de IA de tu PC con Windows puede encargar trabajo a Codex, Claude, Gemini o un modelo local de LM Studio. Inicia sesión una vez en cada una y di «que lo haga Accora». También mantiene tus cuentas separadas y muestra sus límites de uso. DeepSeek también es compatible.
 
 ## Cómo funciona
 
-1. Añade tus perfiles e inicia sesión.
-2. En la página de inicio, pulsa **Presentar a Claude y Codex** una vez. Accora guarda una breve guía en la carpeta `skills` de cada aplicación instalada y habilita los comandos locales.
-3. En un chat nuevo de Claude Desktop o Codex Desktop, escribe «Usa los perfiles de Accora». La aplicación envía a las cuentas los cambios de archivos con `accora edit` y las consultas de solo lectura con `accora run`. El primer comando en una carpeta nueva abre una ventana para solicitar tu autorización.
+1. Añade un perfil para cada IA que uses e inicia sesión una vez.
+2. En la página de inicio, pulsa **Presentar a mis aplicaciones** una vez. Accora guarda una breve guía en las carpetas `skills` que leen Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity y Windsurf, y habilita los comandos locales.
+3. En un chat nuevo de cualquiera de ellas, escribe «Que lo haga Accora». La aplicación envía los cambios de archivos con `accora edit` y las consultas de solo lectura con `accora run`. El primer comando en una carpeta nueva abre una ventana para solicitar tu autorización. La aplicación debe poder ejecutar comandos en tu PC: en Claude Desktop funciona la pestaña Code, no Chat ni Cowork.
 
 Varias cuentas pueden trabajar a la vez en archivos distintos. Si una agota su cuota, otra del mismo proveedor con cuota disponible y permiso para continuar retoma el trabajo donde quedó.
 

@@ -390,8 +390,8 @@ function meter(limit){
   return `<span class="quota" title="${exact} · ${tr('Sıfırlanma ','Resets ')}${new Date(limit.reset*1000).toLocaleString(locale())}"><span class="track"><i style="--meter:${color};width:${limit.used}%"></i></span><span class="number">${locale()==='tr'?'%'+shown:shown+'%'}</span><span class="tiny">${time}</span></span>`
 }
 const introduced=()=>cfg.external&&state.known
-const introText=()=>tr('Bir kez aç, sonra sohbette “Accora’daki profilleri kullan” demen yeter. Accora kısa bir tanıtım dosyasını bu iki uygulamanın beceri (skills) klasörüne yazar ve komutlarını açar. Yeni sohbetlerde geçerlidir.','Turn it on once, then just say “use the profiles in Accora” in a chat. Accora writes a short note into the skills folder of these two apps and turns its commands on. It applies to new chats.')
-const introButton=on=>`<button class="${on?'primary':''}" data-action="introduce" data-id="${+on}">${on?tr('Claude ve Codex’e tanıt','Introduce to Claude and Codex'):tr('Kapat','Turn off')}</button>`
+const introText=()=>tr('Bir kez aç, sonra Claude, Codex, Copilot, Antigravity veya OpenCode gibi bir uygulamada “Accora’ya yaptır” demen yeter. Accora kısa bir tanıtım dosyasını bu uygulamaların ortak beceri (skills) klasörüne yazar ve komutlarını açar. Yeni sohbetlerde geçerlidir.','Turn it on once, then just say “have Accora do it” in Claude, Codex, Copilot, Antigravity, OpenCode or a similar app. Accora writes a short note into the skills folder these apps share and turns its commands on. It applies to new chats.')
+const introButton=on=>`<button class="${on?'primary':''}" data-action="introduce" data-id="${+on}">${on?tr('Uygulamalara tanıt','Introduce to my apps'):tr('Kapat','Turn off')}</button>`
 function overview(){
   const title=page==='profiles'?tr('Profiller','Profiles'):tr('Genel Bakış','Overview')
   const actions=`<button class="ghost icon" data-action="reload" title="${tr('Yerel verileri yenile','Refresh local data')}" aria-label="${tr('Yerel verileri yenile','Refresh local data')}">${icon('refresh')}</button>${addProfile()}`
@@ -399,7 +399,7 @@ function overview(){
     $('page').innerHTML=heading(title,actions)+`<div class="panel blank">${icon('people')}<h2>${tr('İlk profilini ekle','Add your first profile')}</h2><p>${tr('Hesaplarına kısa adlar ver. Projeyi açınca kullanacağın hesabı doğrudan seçebilirsin.','Give each account a short name. You can choose the account when opening a project.')}</p><div class="actions">${addProfile()}${demoButton()}</div></div>`
     return
   }
-  $('page').innerHTML=heading(title,actions)+(page==='home'&&!demo&&!introduced()?`<section class="panel spread wrap"><span class="grow"><b>${tr('Claude ve Codex Desktop henüz Accora’yı tanımıyor','Claude and Codex Desktop do not know Accora yet')}</b><br><small>${introText()}</small></span>${introButton(true)}</section>`:'')+`
+  $('page').innerHTML=heading(title,actions)+(page==='home'&&!demo&&!introduced()?`<section class="panel spread wrap"><span class="grow"><b>${tr('Yapay zekâ uygulamaların henüz Accora’yı tanımıyor','Your AI apps do not know Accora yet')}</b><br><small>${introText()}</small></span>${introButton(true)}</section>`:'')+`
     <div class="toolbar">
       <label class="search">${icon('search')}<input type="search" id="query" aria-label="${tr('Profil ara','Search profiles')}" placeholder="${tr('Profil ara…','Search profiles…')}"></label>
       <select id="filter" aria-label="${tr('Sağlayıcı','Provider')}">${options([['',tr('Tüm sağlayıcılar','All providers')],...brands.map(b=>[b,brandName(b)])],'')}</select>
@@ -663,8 +663,8 @@ function settings(){
       <section class="panel"><h2 class="row">${icon('people')} ${tr('Görevler','Tasks')}</h2>
         ${toggle('open-new',tr('Yeni projeler ve profiller tam yetkiyle gelsin','New projects and profiles start with full authority'),cfg.open_new)}
         <small>${tr('Açıkken yeni eklenen projede hesaplar dosya yazabilir ve komut çalıştırabilir. Var olan projelerin izinleri kendi sayfalarındadır.','When on, accounts may write files and run commands in newly added projects. Existing projects keep their permissions on their own pages.')}</small></section>
-      <section class="panel"><h2 class="row">${icon('term')} Claude / Codex Desktop</h2>
-        <p class="setting-note">${introduced()?tr('Açık. Yeni sohbette “Accora’daki profilleri kullan” demen yeter. Aynı Windows kullanıcısının diğer uygulamaları da izinli projelerde Accora komutlarını çalıştırabilir.','On. Say “use the profiles in Accora” in a new chat. Other apps under the same Windows account can also run Accora commands in approved projects.'):introText()}</p>
+      <section class="panel"><h2 class="row">${icon('term')} ${tr('Uygulamalar','Apps')}</h2>
+        <p class="setting-note">${introduced()?tr('Açık. Yeni sohbette “Accora’ya yaptır” demen yeter. Aynı Windows kullanıcısının diğer uygulamaları da izinli projelerde Accora komutlarını çalıştırabilir.','On. Say “have Accora do it” in a new chat. Other apps under the same Windows account can also run Accora commands in approved projects.'):introText()}</p>
         ${introButton(!introduced())}</section>
       <section class="panel"><h2 class="row">${icon('folder')} ${tr('Yerel veriler','Local data')}</h2>
         ${number('history',tr('Saklanacak görev durumu','Task records to retain'),cfg.history,0,500)}
@@ -879,11 +879,11 @@ async function act(action,id){
     case 'introduce':
       use(await api('introduce',{on:!!id}))
       render()
-      return notice(id?tr('Tamam. Yeni bir sohbette “Accora’daki profilleri kullan” diyebilirsin.','Done. In a new chat you can say “use the profiles in Accora”.'):tr('Kapatıldı.','Turned off.'))
+      return notice(id?tr('Tamam. Yeni bir sohbette “Accora’ya yaptır” diyebilirsin.','Done. In a new chat you can say “have Accora do it”.'):tr('Kapatıldı.','Turned off.'))
     case 'folder-info':{
       const p=project(), key='grants-'+p.id
       modal(p.name,`<p>${esc(p.path)}</p>
-        ${toggle('allow',tr('Claude ve Codex Desktop kullanabilsin','Claude and Codex Desktop may use it'),p.external)}
+        ${toggle('allow',tr('Diğer uygulamalar kullanabilsin','Other apps may use it'),p.external)}
         ${toggle('writes',tr('Hesaplar dosya yazabilsin','Accounts may write files'),p.allow_edits)}
         ${toggle('wide',tr('Geniş yetki · komut ve paket kurma','Wide authority · commands and installs'),p.wide)}
         <small>${tr('Geniş yetkide silme, commit, push ve yayınlama komutları Claude ve Gemini’de reddedilir. Codex komutları süzülemez; yalnız proje klasörüne yazabilir ve .git salt okunur kalır.','With wide authority, Claude and Gemini still refuse deletion, commit, push and publish commands. Codex commands cannot be filtered; Codex can write only inside the project and .git stays read-only.')}</small>

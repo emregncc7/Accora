@@ -70,6 +70,9 @@ pub fn binary(provider: &str) -> Option<PathBuf> {
     }).clone()
 }
 
+/// Marks a process that Accora started for a task.
+pub const IN_TASK:&str="ACCORA_WORKER";
+
 pub fn command(p:&Profile)->Result<Command> {
     let path=binary(&p.provider).ok_or_else(||format!("{} terminal aracı bulunamadı. Otomatik kurulum yapılmadı.",p.provider))?;
     let home=p.home()?;
@@ -659,6 +662,7 @@ pub fn ask(p:&Profile,project:&Project,request:&crate::jobs::Request,
         return send(&prompt,check).map(named)
     }
     let mut cmd=command(p)?;
+    cmd.env(IN_TASK,"1");
     // A single task gets the short instructions; a chat in the window keeps the provider's own.
     let single=external || request.edit;
     let native=native(p,project,request);

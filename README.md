@@ -5,15 +5,15 @@
 
 ![Accora](docs/readme-hero.svg)
 
-Accora keeps your Codex, Claude, Gemini, LM Studio and DeepSeek profiles separate on Windows and shows each account’s usage limits.
+Accora lets any AI app on your Windows PC hand work to Codex, Claude, Gemini or a local LM Studio model. Sign in to each once, then just say “have Accora do it.” It also keeps your accounts separate and shows their usage limits. DeepSeek works too.
 
 [Get started](#get-started) · [Provider tools](#provider-tools) · [Build from source](#build-from-source)
 
 ## How it works
 
-1. Add your profiles and sign in.
-2. On the home page, click **Introduce to Claude and Codex** once. Accora writes a short note in each installed app’s `skills` folder and enables local commands.
-3. In a new Claude Desktop or Codex Desktop chat, say “Use the profiles in Accora.” The app sends work to accounts with `accora edit` for file changes and `accora run` for read-only questions. The first command in a new folder opens an approval window.
+1. Add a profile for each AI you use and sign in once.
+2. On the home page, click **Introduce to my apps** once. Accora writes a short note into the `skills` folders that Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity and Windsurf read, and enables local commands.
+3. In a new chat in any of them, say “Have Accora do it” or “Let Codex review this through Accora.” The app sends file changes with `accora edit` and read-only questions with `accora run`. The first command in a new folder opens an approval window. The app must be able to run commands on your PC, so the Chat and Cowork tabs of Claude Desktop cannot use it; the Code tab can.
 
 Several accounts can work at once on different files. If one reaches its limit, another account with available quota and takeover enabled at the same provider resumes where it left off.
 

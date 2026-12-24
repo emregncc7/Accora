@@ -17,7 +17,7 @@ fn local_root(dir:&Path)->Result<(PathBuf,String)>{
 }
 
 fn candidate(cfg:&Config,root:&Path,path:&str)->Result<Project>{
-    if !cfg.external {return Err("Accora komutları kapalı. Kullanıcı Accora penceresinde \"Claude ve Codex'e tanıt\" düğmesine basmalı.".into())}
+    if !cfg.external {return Err("Accora komutları kapalı. Kullanıcı Accora penceresinde \"Uygulamalara tanıt\" düğmesine basmalı.".into())}
     let name=root.file_name().and_then(|n|n.to_str()).ok_or("Klasör adı geçersiz.")?;
     for other in &cfg.projects {
         let p=folder(Path::new(&other.path)).unwrap_or_else(|_|PathBuf::from(&other.path));
