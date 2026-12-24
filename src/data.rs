@@ -122,10 +122,18 @@ pub struct Config {
     pub open_new: bool,
 }
 
+/// The first start follows the language of Windows. The user can change it in Settings.
+fn windows_language()->&'static str {
+    #[link(name="kernel32")]
+    extern "system" {fn GetUserDefaultUILanguage()->u16;}
+    if cfg!(test) {return "tr"}
+    match unsafe {GetUserDefaultUILanguage()} & 0x3ff {0x1f=>"tr",0x0a=>"es",0x07=>"de",0x0c=>"fr",_=>"en"}
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self { revision: 0, next: 1, profiles: vec![], projects: vec![],
-               external: false, history: 50, language:"tr".into(), still:false, open_new:false }
+               external: false, history: 50, language:windows_language().into(), still:false, open_new:false }
     }
 }
 

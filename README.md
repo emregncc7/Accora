@@ -7,15 +7,32 @@
 
 Keep your work and personal AI accounts apart, and use them from any AI app on your Windows PC. Sign in to Codex, Claude, Gemini or a local LM Studio model once in Accora, see every usage limit on one screen, then just say “have Accora do it” in the app you already use. DeepSeek works too.
 
-[Get started](#get-started) · [Provider tools](#provider-tools) · [Build from source](#build-from-source)
+[Get started](#get-started) · [Commands](#commands) · [Provider tools](#provider-tools) · [Privacy](#privacy-and-local-control) · [Build from source](#build-from-source)
+
+![Work and personal accounts with their limits on one screen](docs/overview.png)
+
+## Why Accora
+
+- **Work stays on the work account.** A task runs only on the profile it was given to. If that profile is busy or out of quota, Accora says so. It never moves the work to another account.
+- **You choose for each project.** Tick the accounts that may work in a folder and what they may do. The others do not exist there.
+- **Any app, one door.** Claude Code can hand a review to Codex, Codex can ask Gemini, and all of them can use a model on your own PC.
+- **Every limit on one screen.** 5-hour and weekly usage with the time until reset.
+- **No brain of its own.** The app you talk to decides who does what. Accora delivers the task and brings back the answer.
 
 ## How it works
 
-1. Add a profile for each AI you use and sign in once.
+1. Add a profile for each account you use and sign in once.
 2. On the home page, click **Introduce to my apps** once. Accora writes a short note into the `skills` folders that Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity and Windsurf read, and enables local commands.
-3. In a new chat in any of them, say “Have Accora do it” or “Let Codex review this through Accora.” The app sends file changes with `accora edit` and read-only questions with `accora run`. The first command in a new folder opens a window where you pick the accounts for that project and what they may do; the app sees only those. The app must be able to run commands on your PC, so the Chat and Cowork tabs of Claude Desktop cannot use it; the Code tab can.
+3. Open a new chat in one of them and say “Have Accora do it” or “Let Codex Work review this through Accora.”
+4. The first command in a new folder opens this window. Pick the accounts and what they may do, then approve. The folder becomes a project in Accora.
 
-A task runs only on the profile it was given to. If that profile is busy or out of quota, Accora says so and never moves the work to another account. You can also limit your work profile to one work project, so it is never used elsewhere. Several profiles can work at once on different files.
+<p align="center"><img src="docs/picker.png" width="400" alt="Picking the accounts for a project and what they may do"></p>
+
+Several profiles can work at once on different files. To add an account later, say “I want to add an account to this project” and the window opens again. If an account is busy, the app can ask Accora to wait and start the task as soon as it is free.
+
+The app must be able to run commands on your PC. In Claude Desktop, the Code tab can; Chat and Cowork cannot. Tested with Claude Code. Antigravity was tested for finding Accora and listing the accounts. The other apps should work according to their own documentation.
+
+Use only accounts you are entitled to, under each provider’s terms. Accora does not rotate accounts or get around limits.
 
 ## Resource use
 
@@ -27,16 +44,28 @@ Accora has no service, scheduled task or telemetry. Close both the window and CL
 
 ## Get started
 
-Download `accora-0.2.0-windows-x64.zip` and `SHA256SUMS.txt` from **Releases**. The executable is unsigned. Before extracting, compare the PowerShell result with the Windows ZIP entry in a trusted copy of the checksum file.
+1. Download the Windows ZIP and `SHA256SUMS.txt` from the [latest release](https://github.com/emregncc7/Accora/releases/latest). The executable is unsigned, so Windows may warn you. Compare the hash with the checksum file before extracting:
 
-```powershell
-Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
-```
+   ```powershell
+   Get-FileHash .\accora-*-windows-x64.zip -Algorithm SHA256
+   ```
+2. On Windows x64 with Microsoft Edge WebView2 Runtime, extract the ZIP and run `accora.exe`. No Node.js runtime is required.
+3. Accora starts in the language of Windows: English, Deutsch, Español, Français or Türkçe. You can change it in **Settings**. Some CLI, system and provider messages are in Turkish or in their original language.
+4. Try **Preview 12 profiles** with fictional accounts and no provider calls. Then select **Add profile**, choose a provider and a name. **Save and sign in** opens the provider’s login flow.
 
-1. On Windows x64 with Microsoft Edge WebView2 Runtime, extract the ZIP and run `accora.exe`. No Node.js runtime is required.
-2. The app starts in Turkish. In **Ayarlar → Dil / Language**, choose English, Deutsch, Español, Français or Türkçe and select **Kaydet**. Some CLI, system and provider messages retain their original language.
-3. Try **Preview 12 profiles** with fictional accounts and no provider calls. Exit preview, select **Add profile**, choose a provider and enter a unique name. **Save** registers it. **Save and sign in** opens the provider’s login flow.
-4. In **Projects → +**, select an existing folder, create an empty subfolder or clone the latest revision of an HTTPS Git repository.
+## Commands
+
+Your AI app runs these for you. You can also use them yourself in a project folder, with the full path to `accora.exe`.
+
+| Command | What it does |
+| --- | --- |
+| `accora profiles` | Lists the accounts allowed here, their limits and whether they are busy |
+| `accora run <profile> "<question>"` | Reads the project and answers. Writes nothing |
+| `accora edit <profile> "<task>"` | Does the task and writes the files |
+| `accora accounts` | Opens the window to change this project’s accounts and rights |
+| `accora status` · `accora stop <no>` | Shows or stops tasks |
+
+`edit` and `run` accept `--model`, `--effort` and `--wait <minutes>`. With `edit`, `--file <path>` limits writes to the files you name.
 
 ## Provider tools
 
@@ -65,14 +94,8 @@ Use `--file` to restrict writes to specific paths. LM Studio requires it for edi
 
 - Keep `%LOCALAPPDATA%\Accora` private. Archives contain no live configuration. Accora reuses the Windows user’s existing data. SQLite stores settings, project paths, task metadata and usage totals, excluding chat text. Provider tools may retain credentials and history. Removing a profile leaves sessions on disk.
 - Sending a task to a provider can share prompts, project identifiers and selected code, even for read-only reviews. Keep secrets out. Sign-in, quota and balance checks, and Git clones can also use the network. Accora has no background quota scheduler.
-- Local CLI access starts off. Enable local commands and the project switch only for trusted folders. Other processes under the same Windows account can then use that access from approved folders. Separate terminals and third-party apps have independent permissions.
-- Check desktop access and file writing in **Project and permissions**. Editing also requires profile permission. Settings can grant new projects and profiles full authority, including commands and package installs. Review changes in version control. With wide authority, command filters have limits and Codex can delete project files.
-
-For a read-only review, run this in the approved project folder with your executable path and profile. Use `accora.exe --help` for all commands.
-
-```powershell
-accora.exe run sample-dev "Review the date parser"
-```
+- Local commands start off. **Introduce to my apps** turns them on, and each new folder still needs your approval. Other processes under the same Windows account can then use that access from approved folders. Separate terminals and third-party apps have independent permissions.
+- Accounts write only inside the project folder. Change their rights any time in **Project and permissions**. Editing existing files also requires that right in the profile. Review changes in version control. When accounts may run commands, command filters have limits and Codex can delete project files.
 
 ## Build from source
 

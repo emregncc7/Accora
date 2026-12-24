@@ -7,13 +7,19 @@
 <h1 align="center">Accora</h1>
 Mantén separadas tus cuentas de IA del trabajo y personales, y úsalas desde cualquier aplicación de IA de tu PC con Windows. Inicia sesión una vez en Accora con Codex, Claude, Gemini o un modelo local de LM Studio, consulta todos los límites de uso en una pantalla y di «que lo haga Accora» en tu aplicación habitual. DeepSeek también es compatible.
 
+![Cuentas de trabajo y personales con sus límites en una pantalla](docs/overview.png)
+
 ## Cómo funciona
 
 1. Añade un perfil para cada IA que uses e inicia sesión una vez.
 2. En la página de inicio, pulsa **Presentar a mis aplicaciones** una vez. Accora guarda una breve guía en las carpetas `skills` que leen Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity y Windsurf, y habilita los comandos locales.
 3. En un chat nuevo de cualquiera de ellas, escribe «Que lo haga Accora». La aplicación envía los cambios de archivos con `accora edit` y las consultas de solo lectura con `accora run`. El primer comando en una carpeta nueva abre una ventana donde eliges las cuentas del proyecto y lo que pueden hacer; la aplicación solo ve esas. La aplicación debe poder ejecutar comandos en tu PC: en Claude Desktop funciona la pestaña Code, no Chat ni Cowork.
 
-Cada tarea se ejecuta solo en el perfil que la recibió. Si está ocupado o sin cuota, Accora lo indica y nunca pasa el trabajo a otra cuenta. Puedes limitar tu perfil de trabajo a un proyecto de trabajo. Varios perfiles pueden trabajar a la vez en archivos distintos.
+<p align="center"><img src="docs/picker.png" width="400" alt="Elegir las cuentas de un proyecto y sus permisos"></p>
+
+Cada tarea se ejecuta solo en el perfil que la recibió. Si está ocupado o sin cuota, Accora lo indica y nunca pasa el trabajo a otra cuenta. Puedes limitar tu perfil de trabajo a un proyecto de trabajo. Varios perfiles pueden trabajar a la vez en archivos distintos. Si una cuenta está ocupada, la aplicación puede pedir a Accora que espere; la tarea empieza en cuanto queda libre. Para añadir una cuenta más tarde, pídelo en la aplicación y la ventana se abre de nuevo.
+
+Usa solo cuentas a las que tengas derecho y respeta las condiciones de cada proveedor. Accora no rota cuentas ni elude límites.
 
 ## Uso de recursos
 
@@ -21,14 +27,14 @@ En reposo, siete procesos, incluido WebView2, usaron unos 177 MB de memoria priv
 
 ## Primeros pasos
 
-1. Descarga `accora-0.2.0-windows-x64.zip` y `SHA256SUMS.txt` desde **Releases**. Compara el resultado del comando con una copia de confianza de las sumas de verificación.
+1. Descarga el ZIP de Windows y `SHA256SUMS.txt` de la [última versión](https://github.com/emregncc7/Accora/releases/latest). Compara el resultado del comando con una copia de confianza de las sumas de verificación.
 2. Extrae el ZIP y abre `accora.exe`. Necesitas Windows x64 y Microsoft Edge WebView2. El ejecutable no tiene firma digital.
-3. En **Ayarlar → Dil / Language**, elige **Español** y pulsa **Kaydet**. Algunos mensajes de la consola y de los proveedores mantienen su idioma original.
+3. Accora se abre en el idioma de Windows. Puedes cambiarlo en los ajustes. Algunos mensajes de la consola y de los proveedores están en turco o en su idioma original.
 4. Pulsa **Añadir perfil** y dale un nombre único a la cuenta. **Guardar e iniciar sesión** abre la ventana del proveedor.
 5. En **Proyectos → +**, abre una carpeta existente, crea una subcarpeta vacía o clona un repositorio Git por HTTPS.
 
 ```powershell
-Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
+Get-FileHash .\accora-*-windows-x64.zip -Algorithm SHA256
 ```
 
 ## Cuentas y herramientas
@@ -53,7 +59,7 @@ Usa `--file` para limitar la escritura a archivos concretos. Es obligatorio para
 - Mantén privada la carpeta `%LOCALAPPDATA%\Accora`. La base de datos contiene rutas de proyectos y datos de consumo. Las herramientas de los proveedores pueden guardar credenciales e historial. Accora no guarda el texto de los mensajes en SQLite.
 - Accora no envía telemetría propia. El inicio de sesión, las consultas de cuotas, las tareas de IA y la clonación de repositorios pueden contactar con servicios externos. Incluso una revisión de solo lectura puede enviar código al proveedor.
 - Los comandos locales están desactivados inicialmente. Si los habilitas, otros procesos de la misma cuenta de Windows podrán usarlos desde las carpetas autorizadas.
-- Revisa el acceso de las aplicaciones de escritorio y la escritura en los permisos del proyecto. El perfil también necesita permiso de escritura. En los ajustes puedes dar permisos completos a proyectos y perfiles nuevos, incluida la ejecución de comandos y la instalación de paquetes. Con permisos completos, los filtros de comandos tienen límites y Codex puede borrar archivos del proyecto.
+- Las cuentas solo escriben dentro de la carpeta del proyecto. Puedes cambiar sus permisos cuando quieras en los permisos del proyecto. Para editar archivos existentes, el perfil también necesita ese permiso. Si las cuentas pueden ejecutar comandos, los filtros tienen límites y Codex puede borrar archivos del proyecto.
 
 ## Compilar desde el código fuente
 

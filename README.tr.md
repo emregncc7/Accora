@@ -7,15 +7,32 @@
 
 İş ve kişisel yapay zekâ hesaplarınızı birbirinden ayrı tutun, Windows’taki herhangi bir yapay zekâ uygulamasından kullanın. Codex, Claude, Gemini veya bilgisayarınızdaki bir LM Studio modeline Accora’da bir kez giriş yapın, bütün kullanım limitlerini tek ekranda görün, sonra kullandığınız uygulamada “Accora’ya yaptır” deyin. DeepSeek de desteklenir.
 
-[Başlangıç](#başlangıç) · [Sağlayıcı araçları](#sağlayıcı-araçları) · [Kaynaktan derleme](#kaynaktan-derleme)
+[Başlangıç](#başlangıç) · [Komutlar](#komutlar) · [Sağlayıcı araçları](#sağlayıcı-araçları) · [Gizlilik](#gizlilik-ve-yerel-denetim) · [Kaynaktan derleme](#kaynaktan-derleme)
+
+![İş ve kişisel hesaplar, limitleriyle birlikte tek ekranda](docs/overview.png)
+
+## Neden Accora?
+
+- **İş, iş hesabında kalır.** Görev yalnızca verildiği profilde çalışır. O profil meşgulse veya kotası doluysa Accora bunu söyler, işi asla başka bir hesaba geçirmez.
+- **Her proje için siz seçersiniz.** Bir klasörde hangi hesapların çalışacağını ve ne yapabileceklerini işaretlersiniz. Diğerleri orada görünmez.
+- **Hangi uygulama olursa olsun tek kapı.** Claude Code bir incelemeyi Codex’e verebilir, Codex Gemini’ye sorabilir, hepsi bilgisayarınızdaki modeli kullanabilir.
+- **Bütün limitler tek ekranda.** 5 saatlik ve haftalık kullanım, sıfırlanmaya kalan süreyle.
+- **Kendi beyni yoktur.** Kimin ne yapacağına konuştuğunuz uygulama karar verir. Accora görevi iletir ve cevabı getirir.
 
 ## Nasıl çalışır?
 
-1. Kullandığınız her yapay zekâ için bir profil ekleyip bir kez oturum açın.
+1. Kullandığınız her hesap için bir profil ekleyip bir kez oturum açın.
 2. Ana sayfada **Uygulamalara tanıt** düğmesine bir kez basın. Accora; Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity ve Windsurf’ün okuduğu `skills` klasörlerine kısa bir tanıtım dosyası yazar ve yerel komutları açar.
-3. Bunlardan birinde yeni bir sohbet açıp “Accora’ya yaptır” veya “Bunu Accora’dan Codex’e incelet” deyin. Uygulama dosya değişikliklerini `accora edit`, salt okunur soruları `accora run` ile gönderir. Yeni bir klasörde ilk komut bir pencere açar: o projede çalışacak hesapları ve ne yapabileceklerini seçersiniz, uygulama yalnızca onları görür. Uygulamanın bilgisayarınızda komut çalıştırabilmesi gerekir: Claude Desktop’ın Code sekmesi kullanabilir, Chat ve Cowork sekmeleri kullanamaz.
+3. Bunlardan birinde yeni bir sohbet açıp “Accora’ya yaptır” veya “Bunu Accora’dan Codex İş’e incelet” deyin.
+4. Yeni bir klasörde ilk komut bu pencereyi açar. Hesapları ve ne yapabileceklerini seçip onaylayın. Klasör Accora’ya proje olarak eklenir.
 
-Görev yalnızca verildiği profilde çalışır. O profil meşgulse veya kotası doluysa Accora bunu söyler, işi asla başka bir hesaba geçirmez. İş profilinizi yalnızca iş projenize bağlayabilirsiniz, böylece başka projede kullanılmaz. Birden çok profil aynı anda farklı dosyalarda çalışabilir.
+<p align="center"><img src="docs/picker.png" width="400" alt="Bir projenin hesaplarını ve yetkilerini seçme penceresi"></p>
+
+Birden çok profil aynı anda farklı dosyalarda çalışabilir. Sonradan hesap eklemek için “Bu projeye hesap ekleyeceğim” deyin, pencere yeniden açılır. Hesap meşgulse uygulama Accora’dan beklemesini isteyebilir, görev hesap boşalınca başlar.
+
+Uygulamanın bilgisayarınızda komut çalıştırabilmesi gerekir. Claude Desktop’ta Code sekmesi çalıştırabilir, Chat ve Cowork çalıştıramaz. Claude Code ile denendi. Antigravity’nin Accora’yı bulup hesapları listelediği görüldü. Diğer uygulamaların kendi belgelerine göre çalışması beklenir.
+
+Yalnızca kullanma hakkınız olan hesapları, sağlayıcının koşullarına uygun kullanın. Accora hesapları dönüşümlü kullanmaz ve limitleri aşmaz.
 
 ## Kaynak kullanımı
 
@@ -27,16 +44,28 @@ Accora hizmet kurmaz, zamanlanmış görev oluşturmaz ve telemetri göndermez. 
 
 ## Başlangıç
 
-**Releases** bölümünden `accora-0.2.0-windows-x64.zip` ve `SHA256SUMS.txt` dosyalarını indirin. Çalıştırılabilir dosya imzasızdır. Arşivi açmadan önce PowerShell çıktısını sağlama toplamı dosyasının güvenilir bir kopyasındaki Windows ZIP değeriyle karşılaştırın.
+1. [Son sürümden](https://github.com/emregncc7/Accora/releases/latest) Windows ZIP dosyasını ve `SHA256SUMS.txt` dosyasını indirin. Program imzasızdır, Windows uyarı gösterebilir. Arşivi açmadan önce çıktıyı sağlama toplamı dosyasıyla karşılaştırın:
 
-```powershell
-Get-FileHash .\accora-0.2.0-windows-x64.zip -Algorithm SHA256
-```
+   ```powershell
+   Get-FileHash .\accora-*-windows-x64.zip -Algorithm SHA256
+   ```
+2. Microsoft Edge WebView2 Runtime yüklü bir Windows x64 sisteminde ZIP dosyasını açıp `accora.exe` uygulamasını çalıştırın. Node.js gerekmez.
+3. Accora Windows’un dilinde açılır: Türkçe, English, Deutsch, Español veya Français. Dili **Ayarlar**’dan değiştirebilirsiniz. Bazı komut satırı, sistem ve sağlayıcı iletileri Türkçe veya özgün dilinde kalır.
+4. **12 profillik önizleme** ile sağlayıcıya bağlanmadan deneyin. Sonra **Profil ekle**’yi seçin, sağlayıcıyı ve adı belirleyin. **Kaydet ve oturum aç** sağlayıcının giriş ekranını açar.
 
-1. Microsoft Edge WebView2 Runtime yüklü bir Windows x64 sisteminde ZIP dosyasını açıp `accora.exe` uygulamasını çalıştırın. Node.js gerekmez.
-2. Uygulama Türkçe açılır. **Ayarlar → Dil / Language** bölümünde English, Deutsch, Español, Français veya Türkçe seçeneklerinden birini seçip **Kaydet**’e basın. Bazı komut satırı, sistem ve sağlayıcı iletileri özgün dilinde kalır.
-3. Önizlemede sağlayıcıya bağlanmadan 12 örnek profili deneyin. Önizlemeden çıkıp yeni profil ekleyin, sağlayıcıyı seçin ve benzersiz bir ad girin. Profili kaydedebilir veya kaydedip sağlayıcının oturum açma ekranına geçebilirsiniz.
-4. **Projeler → +** üzerinden mevcut bir klasörü seçin, boş bir alt klasör oluşturun veya bir Git deposunun son sürümünü HTTPS üzerinden klonlayın.
+## Komutlar
+
+Bunları sizin yerinize yapay zekâ uygulamanız çalıştırır. İsterseniz proje klasöründe `accora.exe` dosyasının tam yoluyla kendiniz de kullanabilirsiniz.
+
+| Komut | Ne yapar? |
+| --- | --- |
+| `accora profiles` | Burada izinli hesapları, limitlerini ve meşgul olup olmadıklarını listeler |
+| `accora run <profil> "<soru>"` | Projeyi okur ve yanıtlar. Hiçbir şey yazmaz |
+| `accora edit <profil> "<görev>"` | Görevi yapar ve dosyaları yazar |
+| `accora accounts` | Projenin hesaplarını ve yetkilerini değiştirme penceresini açar |
+| `accora status` · `accora stop <no>` | Görevleri gösterir veya durdurur |
+
+`edit` ve `run`; `--model`, `--effort` ve `--wait <dakika>` seçeneklerini kabul eder. `edit` ile `--file <yol>`, yazmayı belirttiğiniz dosyalarla sınırlar.
 
 ## Sağlayıcı araçları
 
@@ -65,14 +94,8 @@ Yazmayı belirli dosyalarla sınırlamak için `--file` kullanın. LM Studio ile
 
 - `%LOCALAPPDATA%\Accora` klasörünü gizli tutun. Dağıtım arşivinde etkin yapılandırma yoktur. Accora Windows kullanıcısının mevcut verilerini kullanır. SQLite ayarları, proje yollarını, görev üst verilerini ve kullanım toplamlarını saklar. Sohbet metni kaydedilmez. Sağlayıcı araçları kimlik bilgilerini ve geçmişi saklayabilir. Profili kaldırmak diskteki oturumları silmez.
 - Sağlayıcıya görev gönderdiğinizde salt okunur incelemelerde bile istemler, proje tanımlayıcıları ve seçilen kod paylaşılabilir. Gizli bilgileri paylaşmayın. Oturum açma, kota ve bakiye kontrolleri ile Git klonlama işlemleri de ağı kullanabilir. Accora arka planda zamanlanmış kota kontrolü yapmaz.
-- Yerel komut satırı erişimi başlangıçta kapalıdır. Yerel komutları ve projeye özel erişimi yalnızca güvendiğiniz klasörlerde açın. Aynı Windows hesabındaki başka işlemler de onaylı klasörlerden bu erişimi kullanabilir. Ayrı terminaller ve üçüncü taraf uygulamalar kendi izinleriyle çalışır.
-- **Proje ve izinler** bölümünde masaüstü erişimini ve dosya yazma iznini kontrol edin. Düzenleme için profilin de yazma izni gerekir. Ayarlardan yeni projelere ve profillere komut çalıştırma ve paket kurma dâhil tam yetki verebilirsiniz. Değişiklikleri sürüm kontrolünde inceleyin. Geniş yetkide komut süzgeçlerinin sınırları vardır ve Codex proje dosyalarını silebilir.
-
-Salt okunur inceleme için onaylı proje klasöründe kendi program yolunuzu ve profilinizi kullanın. Tüm komutlar için `accora.exe --help` çalıştırın.
-
-```powershell
-accora.exe run sample-dev "Tarih ayrıştırıcısını incele"
-```
+- Yerel komutlar başlangıçta kapalıdır. **Uygulamalara tanıt** bunları açar, her yeni klasör yine onayınızı ister. Aynı Windows hesabındaki başka işlemler de onaylı klasörlerden bu erişimi kullanabilir. Ayrı terminaller ve üçüncü taraf uygulamalar kendi izinleriyle çalışır.
+- Hesaplar yalnızca proje klasörüne yazar. Yetkilerini **Proje ve izinler** bölümünden istediğiniz zaman değiştirebilirsiniz. Var olan dosyaları düzenlemek için profilde de bu izin açık olmalıdır. Değişiklikleri sürüm kontrolünde inceleyin. Hesaplar komut çalıştırabiliyorsa komut süzgeçlerinin sınırları vardır ve Codex proje dosyalarını silebilir.
 
 ## Kaynaktan derleme
 
