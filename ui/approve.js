@@ -15,7 +15,7 @@ invoke('asked').then(q=>{
     <header><h1>${tr('Bu projede hangi hesaplar çalışsın?','Which accounts may work in this project?')}</h1><p class="muted">${esc(q.path)}</p></header>
     <section class="panel" id="accounts">
       <div class="spread"><b>${tr('Hesaplar','Accounts')}</b><button class="ghost" id="every">${tr('Tümünü seç','Select all')}</button></div>
-      ${q.profiles.map(p=>`<label class="field"><span class="grow truncate">${esc(p.name)} <small>${esc(p.provider)}${p.week==null?'':` · ${tr('Haftalık','Weekly')} ${lang==='tr'?'%'+p.week:p.week+'%'}`}${p.edit?'':`<span class="limited"> · ${tr('yalnızca yeni dosya','new files only')}</span>`}</small></span><input type="checkbox" value="${p.id}"></label>`).join('')}
+      ${q.profiles.map(p=>`<label class="field"><span class="grow truncate">${esc(p.name)} <small>${esc(p.provider)}${p.week==null?'':` · ${tr('Haftalık','Weekly')} ${lang==='tr'?'%'+p.week:p.week+'%'}`}${p.edit?'':`<span class="limited"> · ${tr('yalnızca yeni dosya','new files only')}</span>`}</small></span><input type="checkbox" value="${p.id}" ${p.on?'checked':''}></label>`).join('')}
     </section>
     <section class="panel" id="levels"><b>${tr('Ne yapabilsinler?','What may they do?')}</b>
       ${levels.map(([id,name,note])=>`<label class="level"><input type="radio" name="level" value="${id}" ${id===q.level?'checked':''}><span>${name}<small>${note}</small></span></label>`).join('')}

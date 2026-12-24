@@ -17,6 +17,14 @@ fn local_root(dir:&Path)->Result<(PathBuf,String)>{
     Ok((root,path))
 }
 
+// Accounts the user can pick for a project.
+fn eligible(cfg:&Config,project:u64)->Result<BTreeMap<u64,Grant>>{
+    let list:BTreeMap<_,_>=cfg.profiles.iter().filter(|p|p.permits(project) && p.access.read
+        && matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"LMStudio")).map(|p|(p.id,Grant::default())).collect();
+    if list.is_empty() {return Err("Accora'da projeleri okuyabilen bir profil yok.".into())}
+    Ok(list)
+}
+
 fn candidate(cfg:&Config,root:&Path,path:&str)->Result<Project>{
     if !cfg.external {return Err("Accora komutları kapalı. Kullanıcı Accora penceresinde \"Uygulamalara tanıt\" düğmesine basmalı.".into())}
     let name=root.file_name().and_then(|n|n.to_str()).ok_or("Klasör adı geçersiz.")?;
@@ -29,12 +37,7 @@ fn candidate(cfg:&Config,root:&Path,path:&str)->Result<Project>{
             return Err("Kayıtlı proje ile çakışan klasör veya ad. İzinler değişmedi.".into())
         }
     }
-    let mut grants=BTreeMap::new();
-    for p in &cfg.profiles {
-        if p.project!=0 || !p.access.read || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"LMStudio"){continue}
-        grants.insert(p.id,Grant::default());
-    }
-    if grants.is_empty() {return Err("Accora'da projeleri okuyabilen bir profil yok.".into())}
+    let grants=eligible(cfg,0)?;
     Ok(Project{name:name.into(),path:path.into(),external:true,grants:Some(grants),..Default::default()})
 }
 
@@ -47,12 +50,17 @@ fn answer(choice:Value,given:tauri::State<'_,Arc<Mutex<Value>>>,app:tauri::AppHa
     app.exit(0);
 }
 
-/// What the window shows. Nothing is preselected, so work and personal accounts never mix by accident.
+/// What the window shows. A new project preselects nothing, so work and personal accounts never mix by accident.
 fn question(cfg:&Config,q:&Project)->Value {
+    // A saved project has an id: show who works there now.
+    let now=cfg.project(q.id).ok().filter(|_|q.id!=0);
+    let level=match now {
+        Some(n)=>if n.wide {"full"} else if n.allow_edits {"write"} else {"read"},
+        None=>if cfg.open_new {"full"} else {"read"}};
     let profiles:Vec<_>=cfg.profiles.iter().filter(|p|p.in_project(q)).map(|p|json!({"id":p.id,"name":p.name,
-        "provider":if p.provider=="LMStudio" {"LM Studio"} else {&p.provider},"edit":p.access.edit,
+        "provider":if p.provider=="LMStudio" {"LM Studio"} else {&p.provider},"edit":p.access.edit,"on":now.is_some_and(|n|p.in_project(n)),
         "week":p.quota.weekly.as_ref().map(|w|w.used.round())})).collect();
-    json!({"path":q.path,"language":cfg.language,"level":if cfg.open_new {"full"} else {"read"},"profiles":profiles})
+    json!({"path":q.path,"language":cfg.language,"level":level,"profiles":profiles})
 }
 
 // A failed or closed window is never approval.
@@ -86,6 +94,19 @@ fn apply(cfg:&Config,q:&mut Project,choice:&Value)->bool {
 
 /// The folder is not a project yet: let the user pick its accounts and add it only when they approve.
 pub fn ask(db:&mut Connection,dir:&Path)->Result<Config>{register(db,dir,window)}
+
+/// Opens the same window again for a saved project.
+pub fn change(db:&mut Connection,dir:&Path)->Result<Config>{rechoose(db,dir,window)}
+
+fn rechoose(db:&mut Connection,dir:&Path,ask:impl FnOnce(&Config,&Project)->Value)->Result<Config>{
+    let mut cfg=Config::read(db)?;
+    let mut q=cfg.from_dir(dir)?.clone();
+    q.grants=Some(eligible(&cfg,q.id)?);
+    let choice=ask(&cfg,&q);
+    if !apply(&cfg,&mut q,&choice){return Err("Kullanıcı değişikliği onaylamadı. İzinler aynı kaldı.".into())}
+    for p in &mut cfg.projects {if p.id==q.id {*p=q.clone()}}
+    cfg.save(db)
+}
 
 fn register(db:&mut Connection,dir:&Path,ask:impl FnOnce(&Config,&Project)->Value)->Result<Config>{
     let (root,path)=local_root(dir)?;
@@ -145,6 +166,17 @@ mod tests {
         assert!(crate::jobs::choose(&cfg,q,&request,&[]).is_err());
         assert!(crate::reader::Reader::authorized(&cfg,1,q.id,"terminal").is_err());
         assert!(crate::reader::Reader::authorized(&cfg,1,q.id,"local").is_ok());
+        // The window can be opened again: it shows the present choice, and closing it changes nothing.
+        assert!(rechoose(&mut db,&path,|_,_|Value::Null).is_err());
+        let more=rechoose(&mut db,&path,|cfg,q|{
+            let shown=question(cfg,q);
+            let on:Vec<_>=shown["profiles"].as_array().unwrap().iter().map(|p|p["on"]==true).collect();
+            assert_eq!((shown["level"].as_str(),on),(Some("read"),vec![true,true,false]));
+            json!({"profiles":[1,3],"level":"write"})
+        }).unwrap();
+        let q2=more.from_dir(&path).unwrap();
+        assert!(q2.id==q.id && more.profile(3).unwrap().can_write(q2) && !more.profile(2).unwrap().in_project(q2));
+        let cfg=more;
         // A project whose access was turned off stays off.
         let mut closed=cfg.clone();
         closed.projects[0].external=false;

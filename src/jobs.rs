@@ -71,6 +71,8 @@ pub struct Request {
     pub session:String,
     pub edit:bool,
     pub files:Vec<String>,
+    /// Minutes to wait for a busy account.
+    pub wait:u64,
 }
 
 const MAX_FILES:usize=80;
@@ -104,7 +106,7 @@ pub fn choose<'a>(cfg:&'a Config, project:&Project, req:&Request, busy:&[(u64,u6
         return Err("Düşünme seviyesi low, medium, high veya xhigh olmalı.".into())
     }
     req.check_access(p,project)?;
-    if busy.iter().any(|(_,profile)|*profile==p.id){return Err(format!("{} şu an başka bir iş yapıyor. Bitmesini bekleyin veya boştaki bir hesabı seçin.",p.name))}
+    if busy.iter().any(|(_,profile)|*profile==p.id){return Err(format!("{} {BUSY}",p.name))}
     if !busy.is_empty() && crate::checks::free_mb()<crate::checks::LOW_MEMORY_MB {return Err(MEMORY.into())}
     if full(&p.quota) {return Err(QUOTA.into())}
     Ok(p)
@@ -121,7 +123,7 @@ pub(crate) fn freshen(db:&mut Connection,req:&Request,external:bool,mut read:imp
     let p=cfg.profile(req.profile)?;
     if !p.in_project(project){return Err("Profil bu projeye kapalı.".into())}
     req.check_access(p,project)?;
-    if busy.iter().any(|b|b.1==p.id){return Err(format!("{} şu an başka bir iş yapıyor. Bitmesini bekleyin veya boştaki bir hesabı seçin.",p.name))}
+    if busy.iter().any(|b|b.1==p.id){return Err(format!("{} {BUSY}",p.name))}
     if api_only(&p.provider) {return Ok(())}
     let (q,t)=(&p.quota,now());
     let expired=[&q.short,&q.weekly].into_iter().flatten().any(|w|w.reset!=0 && w.reset<=t);
@@ -132,6 +134,7 @@ pub(crate) fn freshen(db:&mut Connection,req:&Request,external:bool,mut read:imp
     Ok(())
 }
 
+pub(crate) const BUSY:&str="şu an başka bir iş yapıyor. Bitmesini bekleyin veya boştaki bir hesabı seçin.";
 pub(crate) const MEMORY:&str="Bellek az. Çalışan bir görevin bitmesi gerekiyor.";
 pub(crate) const QUOTA:&str="Seçilen profilin kotası dolu. Görev durduruldu.";
 
@@ -167,7 +170,7 @@ pub(crate) fn written(db:&Connection,req:&Request,since:u64)->String {
     if files.is_empty() {String::new()} else {format!(" O ana kadar yazılan dosyalar: {}.",files.join(", "))}
 }
 
-// A command-line task waits in its own call for free memory instead of failing; nothing runs in the background.
+// A command-line task waits in its own call for free memory, and with --wait for its busy account; nothing runs in the background.
 // The exact message comes only from checks made before any tokens are spent, so a retry never pays twice.
 pub fn run_waiting(db:&mut Connection,req:Request,external:bool)->Result<Value>{
     run_waiting_for(db,req,external,600,|db,req,external|run(db,req,external))
@@ -175,15 +178,18 @@ pub fn run_waiting(db:&mut Connection,req:Request,external:bool)->Result<Value>{
 
 pub(crate) fn run_waiting_for(db:&mut Connection,req:Request,external:bool,limit:u64,
     mut start:impl FnMut(&mut Connection,Request,bool)->Result<Value>)->Result<Value>{
+    // Memory can also run short at the end of a long wait.
+    let limit=limit.max(req.wait*60);
     let begun=now();
     let mut waited=0;
     loop {
         match start(db,req.clone(),external) {
-            Err(e) if e==MEMORY && now().saturating_sub(begun)<limit => {
+            Err(e) if (e==MEMORY && now().saturating_sub(begun)<limit)
+                || (e.ends_with(BUSY) && now().saturating_sub(begun)<req.wait*60) => {
                 std::thread::sleep(std::time::Duration::from_secs(3));
                 waited=now().saturating_sub(begun);
             }
-            Err(e) if e==MEMORY => return Err(format!("{e} {waited} saniye beklendi.")),
+            Err(e) if e==MEMORY || (e.ends_with(BUSY) && req.wait>0) => return Err(format!("{e} {waited} saniye beklendi.")),
             Ok(mut v) => {
                 if waited>0 {v["waited"]=json!(waited)}
                 return Ok(v)

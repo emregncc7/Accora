@@ -8,11 +8,13 @@ pub const HELP:&str="Accora · hesaplarını bu klasörde kullan
   accora run <profil> <soru>        Hesap projeyi okur ve yanıtlar, hiçbir şey yazmaz
   accora status                     Bu projedeki son işler, süreleri ve yazılan dosyalar
   accora stop <no>                  Çalışan işi durdur
+  accora accounts                   Kullanıcıya bu projenin hesaplarını ve yetkilerini seçtiği pencereyi açar
   accora refresh <profil>           Hesabın limitini şimdi sorgula
 Görev yerine - yazarsan metin standart girdiden okunur.
 edit ve run için seçenekler
   --model <model>                   Seçilmezse hesabın varsayılan modeli
   --effort low|medium|high|xhigh    Düşünme seviyesi
+  --wait <dakika>                   Hesap meşgulse boşalmasını bekler ve hemen başlar
   --file <yol>                      edit yalnız bu dosyalara yazar (tekrarlanabilir). LM Studio için zorunlu
 Aynı anda birden çok hesap çalışabilir: her biri için ayrı komut gönder ve farklı dosyalar ver.
 Komut iş bitince tek JSON sonuç yazar. Bellek azsa en fazla 10 dakika bekler.
@@ -29,6 +31,7 @@ pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&
             "--file"=>return Err("--file yalnızca edit ile kullanılır.".into()),
             "--model"=>req.model=value.clone(),
             "--effort"=>req.effort=value.clone(),
+            "--wait"=>req.wait=value.parse().ok().filter(|m|(1..=480).contains(m)).ok_or("--wait dakika ister, en çok 480.")?,
             f if f.starts_with("--")=>return Err(format!("Bilinmeyen seçenek: {f}\n{HELP}")),
             _=>break,
         }
@@ -78,7 +81,7 @@ fn profiles(project:&Project,cfg:&Config,busy:&[(u64,u64)])->Value{
 
 pub fn cli(args:&[String])->Result<Value>{
     let known=match args[0].as_str(){
-        "profiles"|"usage"|"status"=>args.len()==1,
+        "profiles"|"usage"|"status"|"accounts"=>args.len()==1,
         "stop"|"refresh"=>args.len()==2,
         "run"|"edit"=>args.len()>=3,
         "do"|"team"|"manage"|"role"|"ask"|"quick"|"task"|"report"|"stop-team"|"models"|"project"|"--text"=>return Err(REMOVED.into()),
@@ -91,9 +94,10 @@ pub fn cli(args:&[String])->Result<Value>{
     let dir=env::current_dir().map_err(err)?;
     let mut cfg=Config::read(&db)?;
     if cfg.from_dir(&dir).is_err() {cfg=crate::registration::ask(&mut db,&dir)?;}
+    else if args[0]=="accounts" {cfg=crate::registration::change(&mut db,&dir)?;}
     let project=cfg.from_dir(&dir)?;
     let find=|name:&str|cfg.profiles.iter().find(|p|p.in_project(project) && same(&p.name,name))
-        .ok_or_else(||format!("Bu projede \"{name}\" adında bir profil yok veya kullanıcı ona izin vermedi. İzinliler için: accora profiles"));
+        .ok_or_else(||format!("Bu projede \"{name}\" adında bir profil yok veya kullanıcı ona izin vermedi. İzinliler için: accora profiles. Kullanıcı eklemek isterse: accora accounts"));
     match args[0].as_str(){
         "run"|"edit"=>{
             let mut req=Request{project:project.id,edit:args[0]=="edit",..Default::default()};

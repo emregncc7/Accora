@@ -40,12 +40,14 @@ $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)  # ke
 - The account does not see this chat. Write the goal, the files involved, the decisions made and how to check the result.
 - Options, before the profile name: `--model <model>`, `--effort low|medium|high|xhigh`, `--file <path>` (repeatable, limits writes).
 - To use several accounts at once, start one command for each and give them different files.
+- To wait for a busy profile, add `--wait <minutes>` (up to 480) before its name: the task starts the moment it is free. Run that command in the background. Do not write your own retry loop.
 - A task can take many minutes. Start it once with your longest timeout, or in the background, and wait for it to end. Do not poll.
 - The result is one JSON object: `text`, `changed` (files written), `tokens`. If a limit runs out, the task stops with an error and Accora does not switch accounts.
 - An `LMStudio` profile is a model on this computer and costs no quota. Its `edit` needs `--file` and sees only those files.
 - Do small changes yourself. Check the result the way the project does it, for example with its tests.
 - Accora writes its data outside the project and needs the network. If your app runs commands in a sandbox (Codex does), run it outside (ask for approval once for the `accora.exe` prefix).
-- In a folder that Accora does not know yet, the first command opens a window where the user picks the accounts for this project and what they may do. Tell them to look for it. `profiles` then lists only those accounts; use no others.
+- In a folder that Accora does not know yet, the first command opens a window where the user picks the accounts for this project and what they may do. Tell them to look for it. `profiles` then lists only those accounts; use no others. If the user wants another account here or other rights, run `accounts`: it opens that window again.
+- Accounts write only inside the project folder. For files elsewhere, such as the desktop, have them write here and copy the result yourself.
 "#)
 }
 

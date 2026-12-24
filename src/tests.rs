@@ -820,6 +820,16 @@ fn low_memory_waits_and_a_spent_failure_is_not_retried() {
     }).unwrap_err();
     assert_eq!(calls, 1);
     assert!(e.ends_with("50 token."));
+    // A busy account fails at once, unless the caller asked to wait for it.
+    let busy = format!("p1 {}", jobs::BUSY);
+    for (wait, tries) in [(0, 1), (1, 2)] {
+        calls = 0;
+        let v = jobs::run_waiting_for(&mut db, jobs::Request { wait, ..Default::default() }, true, 0, |_, _, _| {
+            calls += 1;
+            if calls < 2 { Err(busy.clone()) } else { Ok(json!({"state":"finished"})) }
+        });
+        assert_eq!((calls, v.is_ok()), (tries, wait > 0));
+    }
     let e = jobs::run_waiting_for(&mut db, jobs::Request::default(), true, 0, |_, _, _| Err(jobs::MEMORY.to_string())).unwrap_err();
     assert!(e.starts_with(jobs::MEMORY) && e.contains("beklendi"));
 }
@@ -912,6 +922,8 @@ fn options_are_read_on_both_sides_of_the_profile_name() {
     let tail = commands::task_options(&tail[1..], &mut req).unwrap();
     assert_eq!(tail, ["Fix", "--the", "bug"]);
     assert_eq!((req.model.as_str(), req.effort.as_str(), &req.files[..]), ("opus", "high", &["src/a.js".to_string()][..]));
+    assert!(commands::task_options(&["--wait".into(), "30".into(), "x".into()], &mut req).is_ok() && req.wait == 30);
+    assert!(commands::task_options(&["--wait".into(), "0".into(), "x".into()], &mut req).is_err());
     assert!(commands::task_options(&["--budget".into(), "5".into(), "x".into()], &mut req).unwrap_err().contains("--budget"));
     assert!(commands::cli(&["do".into(), "x".into()]).unwrap_err().contains("accora edit"));
 }
