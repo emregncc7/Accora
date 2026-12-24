@@ -16,7 +16,7 @@ edit ve run için seçenekler
   --file <yol>                      edit yalnız bu dosyalara yazar (tekrarlanabilir). LM Studio için zorunlu
 Aynı anda birden çok hesap çalışabilir: her biri için ayrı komut gönder ve farklı dosyalar ver.
 Komut iş bitince tek JSON sonuç yazar. Bellek azsa en fazla 10 dakika bekler.
-Kotası dolan hesabın işi, aynı sağlayıcının kotası uygun başka hesabıyla kaldığı yerden sürer.
+İş yalnızca yazdığın profilde çalışır. Profil meşgulse veya kotası doluysa Accora bunu söyler, başka hesaba geçmez.
 Klasör Accora'da yoksa ilk komut kullanıcıya bir onay penceresi açar.";
 
 const REMOVED:&str="Bu komut kaldırıldı; Accora artık işi bölmez ve yönetmez. İşi kendin böl ve hesaplara doğrudan ver: önce accora profiles, sonra accora edit <profil> <görev> veya accora run <profil> <soru>. Proje kaydı ilk komutta kendiliğinden sorulur.";
@@ -41,7 +41,7 @@ pub(crate) fn task_options<'a>(mut tail:&'a [String],req:&mut Request)->Result<&
 pub(crate) fn brief(v:&Value)->Value{
     let r=&v["reply"];
     let mut out=json!({"profile":v["name"],"model":r["model"],"text":r["text"],"changed":v["changed"],
-        "switched_from":v["switched_from"],"tokens":v["tokens"],"cached_tokens":r["cache_read"],
+        "tokens":v["tokens"],"cached_tokens":r["cache_read"],
         "seconds":v["elapsed_ms"].as_u64().map(|n|n/1000),"waited_seconds":v["waited"]});
     if v["shared"]==true {out["note"]=json!("Bu sırada projede başka bir hesap da çalıştı; changed onun dosyalarını da içerebilir.")}
     if let Some(files)=v["changed"].as_array().filter(|f|f.len()>40) {

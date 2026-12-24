@@ -27,7 +27,7 @@ fn closing_a_managed_job_ends_its_process() {
 fn account(id: u64, used: f64, hours: u64) -> Profile {
     let t = now();
     Profile {
-        id, provider: "Codex".into(), name: format!("worker{id}"), automatic: true,
+        id, provider: "Codex".into(), name: format!("worker{id}"), 
         quota: Quota {
             observed: t,
             short: Some(Limit { used: 20., reset: t + 3600 }),
@@ -655,15 +655,15 @@ fn desktop_smoke() {
                     login.parentElement.dispatchEvent(new MouseEvent('mouseleave'))
                     if(!hint().hidden) throw Error('mouseleave')
                     el('[data-provider=DeepSeek]').click()
-                    if(!el('#auto').disabled||!el('#tip-auto')||!hint().textContent.includes('DeepSeek')) throw Error('unsupported provider')
+                    if(el('#auto')||!hint().textContent.includes('DeepSeek')) throw Error('unsupported provider')
                     el('[data-provider=Gemini]').click()
                     if(!el('#speed').hidden||el('#fast').checked)throw Error('unsupported speed')
-                    if(login.disabled||el('#auto').disabled||!hint().textContent.includes('Antigravity')) throw Error('Google login')
+                    if(login.disabled||!hint().textContent.includes('Antigravity')) throw Error('Google login')
                     state.tools.Gemini=false
                     el('[data-provider=Gemini]').click()
-                    if(!login.disabled||!hint().textContent.includes('agy.exe')||el('#auto').disabled)throw Error('Google setup')
+                    if(!login.disabled||!hint().textContent.includes('agy.exe'))throw Error('Google setup')
                     el('[data-provider=Codex]').click()
-                    if(login.disabled||help().textContent!=='?'||el('#page').querySelectorAll('[id=tip-login]').length!==1||el('#tip-auto')) throw Error('stale help')
+                    if(login.disabled||help().textContent!=='?'||el('#page').querySelectorAll('[id=tip-login]').length!==1) throw Error('stale help')
                     click('settings')
                     if(!el('[data-action=introduce]')||el('#reserve'))throw Error('settings')
                     const sampleProject=cfg.projects[0], grantKey='#grants-'+sampleProject.id
@@ -838,43 +838,28 @@ fn host_checks_see_shell_writes() {
 }
 
 #[test]
-fn a_used_up_account_hands_over_only_to_an_automatic_one() {
+fn a_used_up_account_stops_and_never_moves_to_another() {
+    let dir = env::temp_dir().join(format!("accora-quota-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
     let mut db = memory();
     let mut cfg = Config::default();
-    let path = env::current_dir().unwrap().display().to_string();
-    cfg.projects.push(Project { id: 9, path, allow_edits: true, ..Default::default() });
-    let full = Quota { weekly: Some(Limit { used: 100.0, reset: u64::MAX }), ..Default::default() };
-    for (id, provider, automatic, used) in [(1, "Codex", true, 100.0), (2, "Codex", true, 60.0), (3, "Codex", false, 0.0), (4, "Claude", true, 0.0), (5, "Codex", true, 10.0)] {
-        let mut p = Profile { id, name: format!("p{id}"), provider: provider.into(), automatic, access: Access { read: true, edit: true, ..Default::default() }, ..Default::default() };
-        p.quota = Quota { weekly: Some(Limit { used, reset: u64::MAX }), ..Default::default() };
-        cfg.profiles.push(p);
-    }
-    cfg.profiles[0].quota = full;
-    cfg.next = 10;
-    cfg.write(&db).unwrap();
-    let req = Request { project: 9, profile: 1, edit: true, prompt: "x".into(), ..Default::default() };
-    assert_eq!(jobs::spare(&db, &req).unwrap(), Some(5));
-    assert!(jobs::exhausted(&mut db, &req, "Seçilen profilin kotası dolu. Görev durduruldu."));
-    assert!(!jobs::exhausted(&mut db, &req, "Profil bu projeye kapalı."));
-}
-
-#[test]
-fn the_next_account_learns_which_files_were_written() {
-    let dir = env::temp_dir().join(format!("accora-handover-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let db = memory();
-    let mut cfg = Config::default();
     cfg.projects.push(Project { id: 9, path: dir.display().to_string(), allow_edits: true, ..Default::default() });
+    for (id, used) in [(1, 100.0), (2, 0.0)] {
+        let quota = Quota { weekly: Some(Limit { used, reset: u64::MAX }), checked: now(), observed: now(), ..Default::default() };
+        cfg.profiles.push(Profile { id, name: format!("p{id}"), provider: "Codex".into(), quota,
+            access: Access { read: true, edit: true, ..Default::default() }, ..Default::default() });
+    }
     cfg.next = 10;
     cfg.write(&db).unwrap();
     let since = now();
     let req = Request { project: 9, profile: 1, edit: true, prompt: "x".into(), ..Default::default() };
-    assert!(jobs::handover(&db, &req, since).contains("before writing any file"));
+    let e = jobs::run_waiting_for(&mut db, req.clone(), false, 0, |db, req, external| jobs::run(db, req, external)).unwrap_err();
+    assert_eq!(e, jobs::QUOTA);
+    assert!(jobs::exhausted(&mut db, &req, &e) && !jobs::exhausted(&mut db, &req, "Profil bu projeye kapalı."));
+    assert_eq!(db.query_row("SELECT count(*) FROM runs", [], |r| r.get::<_, u64>(0)).unwrap(), 0);
+    assert!(jobs::written(&db, &req, since).is_empty());
     std::fs::write(dir.join("a.js"), "a").unwrap();
-    std::fs::write(dir.join("b.js"), "b").unwrap();
-    assert!(jobs::handover(&db, &req, since).contains("a.js, b.js"));
-    assert!(!jobs::handover(&db, &Request { files: vec!["a.js".into()], ..req.clone() }, since).contains("b.js"));
-    assert!(jobs::handover(&db, &Request { edit: false, ..req }, since).is_empty());
+    assert!(jobs::written(&db, &req, since).contains("a.js"));
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
@@ -934,10 +919,9 @@ fn options_are_read_on_both_sides_of_the_profile_name() {
 #[test]
 fn the_calling_agent_gets_a_short_result() {
     let files: Vec<String> = (0..77).map(|i| format!("f{i}")).collect();
-    let b = commands::brief(&json!({"id":3,"profile":1,"name":"Yazar","tokens":950,"elapsed_ms":61000,"changed":files,"switched_from":["Plan"],
+    let b = commands::brief(&json!({"id":3,"profile":1,"name":"Yazar","tokens":950,"elapsed_ms":61000,"changed":files,
         "reply":{"text":"bitti","model":"m","session":"","input":40,"output":10,"cache_read":900}}));
     assert_eq!((b["profile"].as_str(), b["text"].as_str(), b["changed_count"].as_u64(), b["seconds"].as_u64()), (Some("Yazar"), Some("bitti"), Some(77), Some(61)));
-    assert_eq!(b["switched_from"], json!(["Plan"]));
     assert!(b["waited_seconds"].is_null() && b["id"].is_null() && b.to_string().len() < 900);
 }
 

@@ -34,13 +34,14 @@ $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)  # ke
 '@ | {exe} run '<profile>' -
 ```
 
-- `profiles` lists the accounts with their used limits in percent (`used_5h`, `used_week`), whether they are busy, and the models. Prefer free accounts with low use.
+- `profiles` lists the accounts with their used limits in percent (`used_5h`, `used_week`), whether they are busy, and the models.
+- Use exactly the profile the user names. Accounts may be apart on purpose, such as work and personal. If the profile is busy or out of quota, say so or wait; never give its work to another account unless the user allows it. When the user leaves the choice to you, prefer free accounts with low use.
 - `edit` does the task and writes the files. `run` only reads and answers.
 - The account does not see this chat. Write the goal, the files involved, the decisions made and how to check the result.
 - Options, before the profile name: `--model <model>`, `--effort low|medium|high|xhigh`, `--file <path>` (repeatable, limits writes).
 - To use several accounts at once, start one command for each and give them different files.
 - A task can take many minutes. Start it once with your longest timeout, or in the background, and wait for it to end. Do not poll.
-- The result is one JSON object: `text`, `changed` (files written), `tokens`. If a limit runs out, Accora continues on another account of the same provider and says so in `switched_from`.
+- The result is one JSON object: `text`, `changed` (files written), `tokens`. If a limit runs out, the task stops with an error and Accora does not switch accounts.
 - An `LMStudio` profile is a model on this computer and costs no quota. Its `edit` needs `--file` and sees only those files.
 - Do small changes yourself. Check the result the way the project does it, for example with its tests.
 - Accora writes its data outside the project and needs the network. If your app runs commands in a sandbox (Codex does), run it outside (ask for approval once for the `accora.exe` prefix).

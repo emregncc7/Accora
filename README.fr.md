@@ -5,7 +5,7 @@
 ![Accora](docs/accora.svg)
 
 <h1 align="center">Accora</h1>
-Avec Accora, toute application d’IA de votre PC Windows peut confier du travail à Codex, Claude, Gemini ou un modèle LM Studio local. Connectez-vous une fois à chacune, puis dites « Confie ça à Accora ». Accora garde aussi vos comptes séparés et affiche leurs limites d’utilisation. DeepSeek est également pris en charge.
+Gardez vos comptes d’IA professionnels et personnels séparés et utilisez-les depuis toute application d’IA de votre PC Windows. Connectez-vous une fois dans Accora à Codex, Claude, Gemini ou à un modèle LM Studio local, consultez toutes les limites d’utilisation sur un seul écran, puis dites « Confie ça à Accora » dans votre application habituelle. DeepSeek est également pris en charge.
 
 ## Fonctionnement
 
@@ -13,7 +13,7 @@ Avec Accora, toute application d’IA de votre PC Windows peut confier du travai
 2. Sur la page d’accueil, cliquez une fois sur **Présenter à mes applications**. Accora ajoute une courte notice aux dossiers `skills` que lisent Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity et Windsurf, et active les commandes locales.
 3. Dans une nouvelle conversation de l’une d’elles, écrivez « Confie ça à Accora ». L’application transmet les modifications de fichiers via `accora edit` et les demandes en lecture seule via `accora run`. La première commande dans un nouveau dossier ouvre une fenêtre d’autorisation. L’application doit pouvoir exécuter des commandes sur votre PC : dans Claude Desktop, l’onglet Code convient, pas Chat ni Cowork.
 
-Plusieurs comptes peuvent travailler en parallèle sur des fichiers différents. Si un compte épuise son quota, un autre compte du même fournisseur reprend le travail là où il s’est arrêté, à condition de disposer d’un quota suffisant et d’être autorisé à prendre le relais.
+Une tâche s’exécute uniquement sur le profil qui l’a reçue. S’il est occupé ou à court de quota, Accora le signale et ne transmet jamais le travail à un autre compte. Vous pouvez limiter votre profil professionnel à un projet professionnel. Plusieurs profils peuvent travailler en parallèle sur des fichiers différents.
 
 ## Consommation de ressources
 

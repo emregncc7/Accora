@@ -135,36 +135,18 @@ pub(crate) fn freshen(db:&mut Connection,req:&Request,external:bool,mut read:imp
 pub(crate) const MEMORY:&str="Bellek az. Çalışan bir görevin bitmesi gerekiyor.";
 pub(crate) const QUOTA:&str="Seçilen profilin kotası dolu. Görev durduruldu.";
 
-// A slow limit query says nothing about the account, so the last reading counts for an hour.
-pub(crate) fn trusted(q:&Quota)->bool {
-    q.error.as_deref().is_none_or(|e|e==providers::QUOTA_TIMEOUT && q.observed.abs_diff(now())<=3600)
-}
-
 fn full(q:&Quota)->bool {[&q.short,&q.weekly].into_iter().flatten().any(|w|w.used>=100.0&&w.reset>now())}
 
-// The command-line path: wait for a slot, and continue on a spare account whenever a quota runs out.
-pub fn run_cli(db:&mut Connection,mut req:Request)->Result<Value>{
+// The command-line path. Work stays on the named profile: a work account's task must never reach a personal one.
+pub fn run_cli(db:&mut Connection,req:Request)->Result<Value>{
     let since=now();
-    let prompt=req.prompt.clone();
-    let mut used=vec![];
-    loop {
-        match run_waiting(db,req.clone(),true) {
-            Err(e) if exhausted(db,&req,&e) => {
-                let Some(next)=spare(db,&req)? else {return Err(format!("{e} Yerine geçebilecek, kotası uygun başka hesap yok."))};
-                used.push(Config::read(db)?.profile(req.profile)?.name.clone());
-                req.prompt=format!("{prompt}{}",handover(db,&req,since));
-                req.profile=next;
-            }
-            other=>{
-                let mut v=other?;
-                if !used.is_empty() {v["switched_from"]=json!(used)}
-                return Ok(v)
-            }
-        }
+    match run_waiting(db,req.clone(),true) {
+        Err(e) if exhausted(db,&req,&e) => Err(format!("{QUOTA} Başka hesaba geçilmedi.{}",written(db,&req,since))),
+        other=>other,
     }
 }
 
-// A task moves only after the stored or refreshed quota shows that the account is used up.
+// Whether the task ended because the stored or refreshed quota is used up.
 pub(crate) fn exhausted(db:&mut Connection,req:&Request,error:&str)->bool {
     if error==QUOTA {return true}
     if !error.contains("yanıt vermedi") {return false}
@@ -175,29 +157,14 @@ pub(crate) fn exhausted(db:&mut Connection,req:&Request,error:&str)->bool {
     update_quota(db,req.profile,quota,false).is_ok_and(|q|full(&q))
 }
 
-// What the next account needs to continue without reading the whole project again.
-pub(crate) fn handover(db:&Connection,req:&Request,since:u64)->String {
+// What an unfinished edit left behind, so the caller can decide how to go on.
+pub(crate) fn written(db:&Connection,req:&Request,since:u64)->String {
     if !req.edit {return String::new()}
     let root=Config::read(db).and_then(|c|folder(c.project(req.project)?.path.as_ref()));
     let mut files=root.map(|r|crate::checks::written_since(&r,since)).unwrap_or_default();
     if !req.files.is_empty() {files.retain(|f|req.files.contains(f));}
     files.truncate(40);
-    if files.is_empty() {return "\n\nNote: another account ran out of quota before writing any file. Start normally.".into()}
-    format!("\n\nNote: another account started this task and ran out of quota. Files written so far (data): {}. Read those first, keep what is correct and finish only what is missing. Do not restart or review the rest of the project.",files.join(", "))
-}
-
-// Another account of the same provider that the user marked automatic, with the same rights here.
-pub(crate) fn spare(db:&Connection,req:&Request)->Result<Option<u64>>{
-    let cfg=Config::read(db)?;
-    let project=cfg.project(req.project)?;
-    let provider=&cfg.profile(req.profile)?.provider;
-    let busy=active_runs(db)?;
-    Ok(cfg.profiles.iter().filter(|p|p.id!=req.profile && &p.provider==provider && p.automatic && p.in_project(project)
-            && req.check_access(p,project).is_ok() && !full(&p.quota) && trusted(&p.quota) && !busy.iter().any(|b|b.1==p.id))
-        .min_by(|a,b|{
-            let used=|p:&Profile|p.quota.weekly.as_ref().map_or(0.0,|w|w.used);
-            used(a).total_cmp(&used(b))
-        }).map(|p|p.id))
+    if files.is_empty() {String::new()} else {format!(" O ana kadar yazılan dosyalar: {}.",files.join(", "))}
 }
 
 // A command-line task waits in its own call for free memory instead of failing; nothing runs in the background.

@@ -424,11 +424,11 @@ function rows(){
     .sort((a,b)=>Number(b.favorite)-Number(a.favorite))
   $('total').textContent=`${found.length}${tr(' profil',' profiles')}`
   if(page==='profiles'){
-    $('rows').innerHTML=`<div class="item labels management"><span>${tr('Profil','Profile')}</span><span>${tr('Sağlayıcı','Provider')}</span><span>${tr('Proje','Project')}</span><span>${tr('Devralma','Takeover')}</span><span>${tr('Yerel araç','Local tool')}</span><span class="stamp">${tr('Ölçüm','As of')}</span></div>`+
+    $('rows').innerHTML=`<div class="item labels management"><span>${tr('Profil','Profile')}</span><span>${tr('Sağlayıcı','Provider')}</span><span>${tr('Proje','Project')}</span><span>${tr('Yerel araç','Local tool')}</span><span class="stamp">${tr('Ölçüm','As of')}</span></div>`+
       found.map(p=>`<button class="item management" data-action="details" data-id="${p.id}">
         <b class="truncate">${p.fast?'⚡ ':''}${p.favorite?'★ ':''}${esc(p.name)}</b>${provider(p.provider)}
         <small>${esc(cfg.projects.find(q=>q.id===p.project)?.name||tr('Tüm projeler','All projects'))}</small>
-        <small>${p.automatic?tr('Açık','On'):tr('Kapalı','Off')}</small><small class="${state.tools[p.provider]?'accent':''}">${apiOnly(p.provider)?apiTool(p.provider):state.tools[p.provider]?tr('Bulundu','Found'):tr('Yok','Missing')}</small>${stamp(p)}
+        <small class="${state.tools[p.provider]?'accent':''}">${apiOnly(p.provider)?apiTool(p.provider):state.tools[p.provider]?tr('Bulundu','Found'):tr('Yok','Missing')}</small>${stamp(p)}
       </button>`).join('')+(found.length?'':`<div class="panel">${tr('Eşleşen profil yok.','No matching profiles.')}</div>`)
     $('rows').insertAdjacentHTML('beforeend',`<div class="legend">${quotaLegend()}</div>`)
     quotaWarnings()
@@ -478,7 +478,6 @@ function profileForm(p={}){
         ${input('name',tr('Profil adı','Profile name'),p.name,tr('Örn. sample-dev','e.g. sample-dev'))}
         ${pick('scope',tr('Proje erişimi','Project access'),[[0,tr('Tüm projeler','All projects')],...cfg.projects.map(q=>[q.id,q.name])],p.project||0)}
         ${toggle('star',tr('Favorilere ekle','Add to favorites'),p.favorite)}
-        <div class="field"><label for="auto">${tr('Kotası biten hesabın işini devralabilsin','May take over when another account runs out')}</label><input type="checkbox" id="auto" ${checked(p.automatic)}></div>
         <div id="speed">${toggle('fast',tr('Fast · ek tüketim','Fast · extra usage'),p.fast)}<small id="speed-info"></small></div>
         <details id="access-panel" class="permissions">
           <summary>${tr('Profil izinleri','Profile permissions')} · <span id="access-info"></span></summary>
@@ -525,9 +524,6 @@ function profileForm(p={}){
     $('login').hidden=apiOnly(brand)
     $('save-profile').textContent=brand==='DeepSeek'?tr('Kaydet ve API’ye bağlan','Save and set up API'):tr('Kaydet','Save')
     explain($('login'),availability(brand),!apiOnly(brand)&&$('login').disabled)
-    $('auto').disabled=!supportsQuota({provider:brand})
-    explain($('auto'),$('auto').disabled?tr('Bu sağlayıcı için kota sorgusu henüz desteklenmiyor.','Quota checks are unavailable for this provider.'):
-      brand==='Gemini'?tr('Antigravity tek Google hesabı kullanır, yerine geçecek ikinci bir hesap yoktur.','Antigravity uses one Google account, so there is no second one to take over.'):'',false)
     $('portrait').innerHTML=kitten(brand)
     $('preview-brand').innerHTML=provider(brand)
     drawArt()
@@ -541,7 +537,7 @@ function profileForm(p={}){
     $(key).onclick=()=>guard($(key),async()=>{
       const data={...p,name:$('name').value.trim(),provider:brand,project:+$('scope').value,
         access:Object.fromEntries(rights.map(k=>[k,!(apiOnly(brand)&&k==='terminal')&&$('access-'+k).checked])),
-        favorite:$('star').checked,automatic:!$('auto').disabled&&$('auto').checked,fast:!$('speed').hidden&&$('fast').checked}
+        favorite:$('star').checked,fast:!$('speed').hidden&&$('fast').checked}
       await save(c=>{
         if(editing) c.profiles[c.profiles.findIndex(a=>a.id===p.id)]=data
         else c.profiles.push(data)
@@ -815,7 +811,7 @@ function preview(){
   if([...chats.values()].some(c=>c.busy))throw Error(tr('Önizleme için çalışan sohbeti bekle.','Wait for the active chat to finish before opening preview.'))
   const names=['sample-dev','Demo 02','Demo 03','Demo 04','Demo 05',tr('Kişisel','Personal'),'Sample lead','Sample API','Sample Web','Sample UX','Sample review','DeepSeek']
   const profiles=names.map((name,i)=>({
-    id:i+1,name,provider:i<6?'Codex':i<10?'Claude':brands[i-8],project:0,favorite:i===0,automatic:i<5,
+    id:i+1,name,provider:i<6?'Codex':i<10?'Claude':brands[i-8],project:0,favorite:i===0,
     quota:i>=10?{}:{short:{used:[32,18,45,63,82,9,27,13,24,76][i],reset:unix()+4800+900*i},
       weekly:{used:[50,65,45,72,91,28,36,82,64,53][i],reset:unix()+(i?48+i:3)*3600},observed:unix()}
   }))

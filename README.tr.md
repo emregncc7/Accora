@@ -5,7 +5,7 @@
 
 ![Accora](docs/readme-hero.svg)
 
-Accora, Windows’taki yapay zekâ uygulamalarınızın Codex, Claude, Gemini veya bilgisayarınızdaki bir LM Studio modeline iş vermesini sağlar. Her birine bir kez giriş yapın, sonra “Accora’ya yaptır” deyin. Hesaplarınızı ayrı tutar ve kullanım limitlerini gösterir. DeepSeek de desteklenir.
+İş ve kişisel yapay zekâ hesaplarınızı birbirinden ayrı tutun, Windows’taki herhangi bir yapay zekâ uygulamasından kullanın. Codex, Claude, Gemini veya bilgisayarınızdaki bir LM Studio modeline Accora’da bir kez giriş yapın, bütün kullanım limitlerini tek ekranda görün, sonra kullandığınız uygulamada “Accora’ya yaptır” deyin. DeepSeek de desteklenir.
 
 [Başlangıç](#başlangıç) · [Sağlayıcı araçları](#sağlayıcı-araçları) · [Kaynaktan derleme](#kaynaktan-derleme)
 
@@ -15,7 +15,7 @@ Accora, Windows’taki yapay zekâ uygulamalarınızın Codex, Claude, Gemini ve
 2. Ana sayfada **Uygulamalara tanıt** düğmesine bir kez basın. Accora; Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity ve Windsurf’ün okuduğu `skills` klasörlerine kısa bir tanıtım dosyası yazar ve yerel komutları açar.
 3. Bunlardan birinde yeni bir sohbet açıp “Accora’ya yaptır” veya “Bunu Accora’dan Codex’e incelet” deyin. Uygulama dosya değişikliklerini `accora edit`, salt okunur soruları `accora run` ile gönderir. Yeni bir klasörde ilk komut bir onay penceresi açar. Uygulamanın bilgisayarınızda komut çalıştırabilmesi gerekir: Claude Desktop’ın Code sekmesi kullanabilir, Chat ve Cowork sekmeleri kullanamaz.
 
-Birden çok hesap aynı anda farklı dosyalarda çalışabilir. Bir hesabın kotası dolarsa aynı sağlayıcıda kotası uygun ve devralma izni açık başka bir hesap işe kaldığı yerden devam eder.
+Görev yalnızca verildiği profilde çalışır. O profil meşgulse veya kotası doluysa Accora bunu söyler, işi asla başka bir hesaba geçirmez. İş profilinizi yalnızca iş projenize bağlayabilirsiniz, böylece başka projede kullanılmaz. Birden çok profil aynı anda farklı dosyalarda çalışabilir.
 
 ## Kaynak kullanımı
 

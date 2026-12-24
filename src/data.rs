@@ -75,7 +75,6 @@ pub struct Profile {
     pub provider: String,
     pub project: u64,
     pub favorite: bool,
-    pub automatic: bool,
     pub fast: bool,
     pub access: Access,
     pub quota: Quota,

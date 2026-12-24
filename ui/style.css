@@ -68,7 +68,7 @@ main{min-width:0;overflow-y:auto;padding:clamp(16px,2vw,32px);scrollbar-gutter:s
 .gridlist{border:1px solid var(--edge);border-radius:12px;overflow:hidden;font-variant-numeric:tabular-nums}
 .item{display:grid;grid-template-columns:1.45fr 1.1fr 2fr 2fr .7fr .7fr 62px;align-items:center;gap:11px;padding:0 15px;min-height:clamp(36px,calc((100vh - 220px)/13),58px);font-size:14px}
 #demo:not([hidden])+#page .item{min-height:clamp(34px,calc((100vh - 285px)/13),58px)}
-.item.management{grid-template-columns:1.3fr 1fr 1.2fr .85fr .9fr 62px}
+.item.management{grid-template-columns:1.3fr 1fr 1.2fr .9fr 62px}
 .item.management small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .item+.item{border-top:1px solid #282e36}
 .item>*{min-width:0}

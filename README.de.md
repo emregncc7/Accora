@@ -5,7 +5,7 @@
 ![Accora](docs/accora.svg)
 
 <h1 align="center">Accora</h1>
-Mit Accora kann jede KI-App auf deinem Windows-PC Aufgaben an Codex, Claude, Gemini oder ein lokales LM-Studio-Modell geben. Melde dich bei jeder KI einmal an und sag dann einfach „Lass das Accora machen“. Accora hält deine Konten getrennt und zeigt ihre Nutzungslimits an. Auch DeepSeek wird unterstützt.
+Halte deine beruflichen und privaten KI-Konten getrennt und nutze sie aus jeder KI-App auf deinem Windows-PC. Melde dich in Accora einmal bei Codex, Claude, Gemini oder einem lokalen LM-Studio-Modell an, sieh alle Nutzungslimits auf einem Bildschirm und sag dann in deiner gewohnten App „Lass das Accora machen“. Auch DeepSeek wird unterstützt.
 
 ## So funktioniert’s
 
@@ -13,7 +13,7 @@ Mit Accora kann jede KI-App auf deinem Windows-PC Aufgaben an Codex, Claude, Gem
 2. Klicke auf der Startseite einmal auf **Meinen Apps vorstellen**. Accora legt eine kurze Anleitung in den `skills`-Ordnern ab, die Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity und Windsurf lesen, und aktiviert lokale Befehle.
 3. Schreibe dort in einem neuen Chat „Lass das Accora machen“. Die App überträgt Änderungen mit `accora edit` und reine Leseanfragen mit `accora run`. Beim ersten Befehl in einem neuen Ordner öffnet sich ein Fenster zur Freigabe. Die App muss Befehle auf deinem PC ausführen können: In Claude Desktop geht das im Tab „Code“, nicht in „Chat“ und „Cowork“.
 
-Mehrere Konten können gleichzeitig an verschiedenen Dateien arbeiten. Ist ein Kontingent erschöpft, setzt ein anderes Konto desselben Anbieters die Arbeit an derselben Stelle fort, sofern es noch Kontingent hat und die Übernahme erlaubt ist.
+Eine Aufgabe läuft nur in dem Profil, das sie bekommen hat. Ist es beschäftigt oder sein Kontingent erschöpft, meldet Accora das und gibt die Arbeit nie an ein anderes Konto weiter. Dein Arbeitsprofil kannst du auf ein Arbeitsprojekt beschränken. Mehrere Profile können gleichzeitig an verschiedenen Dateien arbeiten.
 
 ## Ressourcenverbrauch
 
