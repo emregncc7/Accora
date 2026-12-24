@@ -1,7 +1,8 @@
 //! Adds the current folder as a project after the user approves it in a window. No arbitrary path argument.
 use crate::data::*;
 use rusqlite::Connection;
-use std::{collections::BTreeMap,path::{Path,PathBuf}};
+use serde_json::{json,Value};
+use std::{collections::BTreeMap,path::{Path,PathBuf},sync::{Arc,Mutex}};
 
 fn local_root(dir:&Path)->Result<(PathBuf,String)>{
     let root=folder(dir)?;
@@ -31,46 +32,71 @@ fn candidate(cfg:&Config,root:&Path,path:&str)->Result<Project>{
     let mut grants=BTreeMap::new();
     for p in &cfg.profiles {
         if p.project!=0 || !p.access.read || !matches!(p.provider.as_str(),"Codex"|"Claude"|"Gemini"|"LMStudio"){continue}
-        grants.insert(p.id,Grant{edit:cfg.open_new && p.access.edit,create:cfg.open_new});
+        grants.insert(p.id,Grant::default());
     }
     if grants.is_empty() {return Err("Accora'da projeleri okuyabilen bir profil yok.".into())}
-    let allow_edits=grants.values().any(|g|g.edit || g.create);
-    Ok(Project{name:name.into(),path:path.into(),external:true,allow_edits,wide:cfg.open_new,grants:Some(grants),..Default::default()})
+    Ok(Project{name:name.into(),path:path.into(),external:true,grants:Some(grants),..Default::default()})
 }
 
-fn confirm(cfg:&Config,q:&Project)->bool{
-    #[link(name="user32")]
-    extern "system" {fn MessageBoxW(hwnd:*mut std::ffi::c_void,text:*const u16,title:*const u16,flags:u32)->i32;}
-    let en=cfg.language!="tr";
-    let mut msg=if en {"Allow local commands for this project?\n"}else{"Bu proje için yerel komutlara izin verilsin mi?\n"}.to_string();
-    msg.push_str(&q.path);
-    msg.push_str(if en {"\n\nOther processes under your Windows account can also use this project. No separate terminal.\n"}
-        else{"\n\nAynı Windows kullanıcısının diğer işlemleri de bu projeyi kullanabilir. Ayrı terminal kapalı kalır.\n"});
-    if q.wide {msg.push_str(if en {"The accounts below may write files and run commands, including installs, in this folder.\n"}
-        else{"Aşağıdaki hesaplar bu klasörde dosya yazabilir ve paket kurma dahil komut çalıştırabilir.\n"});}
-    for p in cfg.profiles.iter().filter(|p|p.in_project(q)){
-        let a=p.rights(q);
-        msg.push_str(&format!("\n{} · {}{}{}",p.name,if en {"Read"}else{"Oku"},
-            if !a.edit {""}else if en {" + Edit"}else{" + Düzenle"},
-            if !a.create {""}else if en {" + Create"}else{" + Oluştur"}));
+#[tauri::command]
+fn asked(question:tauri::State<'_,Value>)->Value {question.inner().clone()}
+
+#[tauri::command]
+fn answer(choice:Value,given:tauri::State<'_,Arc<Mutex<Value>>>,app:tauri::AppHandle) {
+    *given.lock().unwrap()=choice;
+    app.exit(0);
+}
+
+/// What the window shows. Nothing is preselected, so work and personal accounts never mix by accident.
+fn question(cfg:&Config,q:&Project)->Value {
+    let profiles:Vec<_>=cfg.profiles.iter().filter(|p|p.in_project(q)).map(|p|json!({"id":p.id,"name":p.name,
+        "provider":if p.provider=="LMStudio" {"LM Studio"} else {&p.provider},"edit":p.access.edit,
+        "week":p.quota.weekly.as_ref().map(|w|w.used.round())})).collect();
+    json!({"path":q.path,"language":cfg.language,"level":if cfg.open_new {"full"} else {"read"},"profiles":profiles})
+}
+
+// A failed or closed window is never approval.
+fn window(cfg:&Config,q:&Project)->Value {
+    let given=Arc::new(Mutex::new(Value::Null));
+    let mut context=crate::context();
+    let w=&mut context.config_mut().app.windows[0];
+    w.url=tauri::WebviewUrl::App("approve.html".into());
+    (w.width,w.height,w.min_width,w.min_height,w.always_on_top)=(540.0,780.0,Some(420.0),Some(520.0),true);
+    if let Ok(app)=tauri::Builder::default().manage(question(cfg,q)).manage(given.clone())
+        .invoke_handler(tauri::generate_handler![asked,answer]).build(context) {
+        app.run_return(|_,_|{});
     }
-    let wide=|s:&str|s.encode_utf16().chain([0]).collect::<Vec<_>>();
-    // YES/NO, warning, default No. A failed or closed dialog is never approval.
-    unsafe {MessageBoxW(std::ptr::null_mut(),wide(&msg).as_ptr(),wide("Accora").as_ptr(),0x104|0x30|0x10000)==6}
+    let choice=given.lock().unwrap().clone();
+    choice
 }
 
-/// The folder is not a project yet: show what it would allow and add it only on a yes.
-pub fn ask(db:&mut Connection,dir:&Path)->Result<Config>{register(db,dir,confirm)}
+/// Keeps only the chosen accounts and gives all of them the chosen level.
+fn apply(cfg:&Config,q:&mut Project,choice:&Value)->bool {
+    let Some(ids)=choice["profiles"].as_array() else{return false};
+    let (write,wide)=match choice["level"].as_str() {
+        Some("read")=>(false,false),Some("write")=>(true,false),Some("full")=>(true,true),_=>return false};
+    let grants=q.grants.get_or_insert_default();
+    grants.retain(|id,_|ids.iter().any(|v|v.as_u64()==Some(*id)));
+    for (id,g) in grants.iter_mut() {
+        *g=Grant{edit:write && cfg.profile(*id).is_ok_and(|p|p.access.edit),create:write};
+    }
+    (q.wide,q.allow_edits)=(wide,write);
+    !grants.is_empty()
+}
 
-fn register(db:&mut Connection,dir:&Path,ask:impl FnOnce(&Config,&Project)->bool)->Result<Config>{
+/// The folder is not a project yet: let the user pick its accounts and add it only when they approve.
+pub fn ask(db:&mut Connection,dir:&Path)->Result<Config>{register(db,dir,window)}
+
+fn register(db:&mut Connection,dir:&Path,ask:impl FnOnce(&Config,&Project)->Value)->Result<Config>{
     let (root,path)=local_root(dir)?;
     let _lock=crate::edits::root_guard(&root)?;
     let mut cfg=Config::read(db)?;
     if cfg.projects.iter().any(|q|folder(Path::new(&q.path)).is_ok_and(|p|root.starts_with(p))) {
         return Err("Bu proje için Accora komutları kapalı. Accora penceresinde projenin izinlerinden açılır.".into())
     }
-    let q=candidate(&cfg,&root,&path)?;
-    if !ask(&cfg,&q){return Err("Kullanıcı bu klasörü onaylamadı. Proje eklenmedi.".into())}
+    let mut q=candidate(&cfg,&root,&path)?;
+    let choice=ask(&cfg,&q);
+    if !apply(&cfg,&mut q,&choice){return Err("Kullanıcı bu klasörü onaylamadı. Proje eklenmedi.".into())}
     if folder(dir)?!=root {return Err("Proje klasörü değişti.".into())}
     cfg.projects.push(q);
     cfg.save(db)
@@ -94,7 +120,7 @@ mod tests {
     #[test]
     fn a_new_folder_needs_one_yes_and_nothing_else(){
         let (mut db,path)=setup();
-        assert!(register(&mut db,&path,|_,_|false).is_err());
+        assert!(register(&mut db,&path,|_,_|Value::Null).is_err());
         assert!(Config::read(&db).unwrap().projects.is_empty());
         let mut cfg=Config::read(&db).unwrap();
         cfg.external=false;
@@ -102,11 +128,19 @@ mod tests {
         assert!(register(&mut db,&path,|_,_|panic!("no window while commands are off")).is_err());
         cfg.external=true;
         cfg.write(&db).unwrap();
-        // Without "full authority for new projects" the accounts may only read.
-        let cfg=register(&mut db,&path,|_,_|true).unwrap();
+        let none=register(&mut db,&path,|_,_|json!({"profiles":[],"level":"full"}));
+        assert!(none.is_err() && Config::read(&db).unwrap().projects.is_empty());
+        let cfg=register(&mut db,&path,|cfg,q|{
+            let shown=question(cfg,q);
+            assert_eq!((shown["level"].as_str(),shown["profiles"].as_array().unwrap().len()),(Some("read"),3));
+            json!({"profiles":[1,2,99],"level":"read"})
+        }).unwrap();
         let q=cfg.from_dir(&path).unwrap();
         assert_eq!(cfg.profile(1).unwrap().rights(q),Access::default());
         assert!(cfg.from_dir(&path.join("src")).is_ok());
+        // The account left out does not exist here.
+        assert!(cfg.profile(2).unwrap().in_project(q) && !cfg.profile(3).unwrap().in_project(q));
+        assert_eq!(q.grants.as_ref().unwrap().len(),2);
         let request=crate::jobs::Request{project:q.id,profile:1,edit:true,..Default::default()};
         assert!(crate::jobs::choose(&cfg,q,&request,&[]).is_err());
         assert!(crate::reader::Reader::authorized(&cfg,1,q.id,"terminal").is_err());
@@ -125,7 +159,17 @@ mod tests {
         let mut cfg=Config::read(&db).unwrap();
         cfg.open_new=true;
         cfg.write(&db).unwrap();
-        let cfg=register(&mut db,&path,|_,q|{assert!(q.wide);true}).unwrap();
+        // The level picked in the window wins over the setting, which only preselects it.
+        let less=register(&mut db,&path,|cfg,q|{
+            assert_eq!(question(cfg,q)["level"],"full");
+            json!({"profiles":[1],"level":"write"})
+        }).unwrap();
+        let q=less.from_dir(&path).unwrap();
+        assert!(q.allow_edits && !q.wide && less.profile(1).unwrap().can_write(q));
+        let mut again=less.clone();
+        again.projects.clear();
+        again.save(&mut db).unwrap();
+        let cfg=register(&mut db,&path,|_,_|json!({"profiles":[1,2,3],"level":"full"})).unwrap();
         let q=cfg.from_dir(&path).unwrap();
         assert!(q.allow_edits && q.wide);
         assert_eq!(cfg.profile(1).unwrap().rights(q),Access{read:true,edit:true,create:true,terminal:false});

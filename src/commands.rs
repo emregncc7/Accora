@@ -17,7 +17,7 @@ edit ve run için seçenekler
 Aynı anda birden çok hesap çalışabilir: her biri için ayrı komut gönder ve farklı dosyalar ver.
 Komut iş bitince tek JSON sonuç yazar. Bellek azsa en fazla 10 dakika bekler.
 İş yalnızca yazdığın profilde çalışır. Profil meşgulse veya kotası doluysa Accora bunu söyler, başka hesaba geçmez.
-Klasör Accora'da yoksa ilk komut kullanıcıya bir onay penceresi açar.";
+Klasör Accora'da yoksa ilk komut bir pencere açar; kullanıcı orada bu projede çalışacak hesapları ve yetkilerini seçer.";
 
 const REMOVED:&str="Bu komut kaldırıldı; Accora artık işi bölmez ve yönetmez. İşi kendin böl ve hesaplara doğrudan ver: önce accora profiles, sonra accora edit <profil> <görev> veya accora run <profil> <soru>. Proje kaydı ilk komutta kendiliğinden sorulur.";
 
@@ -93,7 +93,7 @@ pub fn cli(args:&[String])->Result<Value>{
     if cfg.from_dir(&dir).is_err() {cfg=crate::registration::ask(&mut db,&dir)?;}
     let project=cfg.from_dir(&dir)?;
     let find=|name:&str|cfg.profiles.iter().find(|p|p.in_project(project) && same(&p.name,name))
-        .ok_or_else(||format!("Bu projede \"{name}\" adında bir profil yok. Adlar için: accora profiles"));
+        .ok_or_else(||format!("Bu projede \"{name}\" adında bir profil yok veya kullanıcı ona izin vermedi. İzinliler için: accora profiles"));
     match args[0].as_str(){
         "run"|"edit"=>{
             let mut req=Request{project:project.id,edit:args[0]=="edit",..Default::default()};

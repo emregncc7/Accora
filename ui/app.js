@@ -466,7 +466,7 @@ function availability(brand){
   if(brand==='Gemini')return tr('Antigravity CLI tek yerel Google oturumu kullanır. Girişten sonra Gemini grubunun 5 saatlik ve haftalık kotaları sorgulanır.','Antigravity CLI uses a single local Google session. Accora checks the Gemini 5-hour and weekly quotas after sign-in.')
   return tr('Hesabını ve varsa ekibini sağlayıcı penceresinde seç. Giriş tamamlanınca Accora bu profilin kotasını bir kez sorgular.','Select your account and team in the provider window. Once you sign in, Accora checks this profile’s quota once.')
 }
-const permissions=p=>p?.access||{read:true,edit:false,create:false,terminal:false}
+const permissions=p=>p?.access||{read:true,edit:true,create:false,terminal:false}
 const canWrite=(p,q)=>p && q?.allow_edits && permissions(p).read && (permissions(p).edit||permissions(p).create)
 function profileForm(p={}){
   const editing=!!p.id
@@ -511,7 +511,7 @@ function profileForm(p={}){
     if(value!==brand){
       $('fast').checked=false
       // DeepSeek reads nothing unless the user turns it on: listed files go to a paid API.
-      for(const k of rights)$('access-'+k).checked=k==='read'&&value!=='DeepSeek'
+      for(const k of rights)$('access-'+k).checked=permissions()[k]&&value!=='DeepSeek'
     }
     $('access-terminal').closest('.field').hidden=apiOnly(value)
     syncAccess()

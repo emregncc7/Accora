@@ -45,7 +45,7 @@ $OutputEncoding=[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)  # ke
 - An `LMStudio` profile is a model on this computer and costs no quota. Its `edit` needs `--file` and sees only those files.
 - Do small changes yourself. Check the result the way the project does it, for example with its tests.
 - Accora writes its data outside the project and needs the network. If your app runs commands in a sandbox (Codex does), run it outside (ask for approval once for the `accora.exe` prefix).
-- In a folder that Accora does not know yet, the first command opens a window where the user approves the folder. Tell them to look for it.
+- In a folder that Accora does not know yet, the first command opens a window where the user picks the accounts for this project and what they may do. Tell them to look for it. `profiles` then lists only those accounts; use no others.
 "#)
 }
 

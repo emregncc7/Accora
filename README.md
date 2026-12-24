@@ -13,7 +13,7 @@ Keep your work and personal AI accounts apart, and use them from any AI app on y
 
 1. Add a profile for each AI you use and sign in once.
 2. On the home page, click **Introduce to my apps** once. Accora writes a short note into the `skills` folders that Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity and Windsurf read, and enables local commands.
-3. In a new chat in any of them, say “Have Accora do it” or “Let Codex review this through Accora.” The app sends file changes with `accora edit` and read-only questions with `accora run`. The first command in a new folder opens an approval window. The app must be able to run commands on your PC, so the Chat and Cowork tabs of Claude Desktop cannot use it; the Code tab can.
+3. In a new chat in any of them, say “Have Accora do it” or “Let Codex review this through Accora.” The app sends file changes with `accora edit` and read-only questions with `accora run`. The first command in a new folder opens a window where you pick the accounts for that project and what they may do; the app sees only those. The app must be able to run commands on your PC, so the Chat and Cowork tabs of Claude Desktop cannot use it; the Code tab can.
 
 A task runs only on the profile it was given to. If that profile is busy or out of quota, Accora says so and never moves the work to another account. You can also limit your work profile to one work project, so it is never used elsewhere. Several profiles can work at once on different files.
 

@@ -241,7 +241,7 @@ impl Config {
                 }
                 project.id=self.next;
                 self.next+=1;
-                if self.open_new {project.wide=true;project.allow_edits=true;project.external=true;}
+                if self.open_new && project.grants.is_none() {project.wide=true;project.allow_edits=true;project.external=true;}
             } else if old.project(project.id)?.path!=project.path {
                 return Err("Kayıtlı klasör değiştirilemez.".into());
             }

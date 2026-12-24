@@ -587,7 +587,7 @@ fn request(action: String, data: Value, app: tauri::AppHandle,
 #[test]
 #[ignore = "Runs a hidden Windows WebView2 window"]
 fn desktop_smoke() {
-    let mut context = tauri::generate_context!();
+    let mut context = crate::context();
     let window = &mut context.config_mut().app.windows[0];
     window.visible = false;
     window.incognito = true;
@@ -632,8 +632,7 @@ fn desktop_smoke() {
                     click('add')
                     el('[data-provider=Claude]').click()
                     if(!el('#preview-brand').innerText.includes('Claude')) throw Error('provider')
-                    if(el('#access-edit').checked||el('#access-create').checked||!el('#access-read').checked)throw Error('access defaults')
-                    el('#access-edit').click()
+                    if(!el('#access-edit').checked||el('#access-create').checked||!el('#access-read').checked)throw Error('access defaults')
                     el('#access-read').click()
                     if(!el('#access-create').disabled||el('#access-edit').checked)throw Error('read gate')
                     el('#access-read').click()
@@ -715,6 +714,7 @@ fn desktop_smoke() {
                     if(document.body.classList.contains('still'))throw Error('motion')
                     blink(el('#portrait canvas'))
                     el('#access-create').click()
+                    el('#access-edit').click()
                     el('#name').value='sample-dev & <test>'
                     el('#star').click()
                     el('#save-profile').click()

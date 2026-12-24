@@ -13,7 +13,7 @@
 
 1. Kullandığınız her yapay zekâ için bir profil ekleyip bir kez oturum açın.
 2. Ana sayfada **Uygulamalara tanıt** düğmesine bir kez basın. Accora; Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity ve Windsurf’ün okuduğu `skills` klasörlerine kısa bir tanıtım dosyası yazar ve yerel komutları açar.
-3. Bunlardan birinde yeni bir sohbet açıp “Accora’ya yaptır” veya “Bunu Accora’dan Codex’e incelet” deyin. Uygulama dosya değişikliklerini `accora edit`, salt okunur soruları `accora run` ile gönderir. Yeni bir klasörde ilk komut bir onay penceresi açar. Uygulamanın bilgisayarınızda komut çalıştırabilmesi gerekir: Claude Desktop’ın Code sekmesi kullanabilir, Chat ve Cowork sekmeleri kullanamaz.
+3. Bunlardan birinde yeni bir sohbet açıp “Accora’ya yaptır” veya “Bunu Accora’dan Codex’e incelet” deyin. Uygulama dosya değişikliklerini `accora edit`, salt okunur soruları `accora run` ile gönderir. Yeni bir klasörde ilk komut bir pencere açar: o projede çalışacak hesapları ve ne yapabileceklerini seçersiniz, uygulama yalnızca onları görür. Uygulamanın bilgisayarınızda komut çalıştırabilmesi gerekir: Claude Desktop’ın Code sekmesi kullanabilir, Chat ve Cowork sekmeleri kullanamaz.
 
 Görev yalnızca verildiği profilde çalışır. O profil meşgulse veya kotası doluysa Accora bunu söyler, işi asla başka bir hesaba geçirmez. İş profilinizi yalnızca iş projenize bağlayabilirsiniz, böylece başka projede kullanılmaz. Birden çok profil aynı anda farklı dosyalarda çalışabilir.
 

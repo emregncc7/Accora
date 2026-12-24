@@ -11,7 +11,7 @@ Halte deine beruflichen und privaten KI-Konten getrennt und nutze sie aus jeder 
 
 1. Lege für jede KI, die du nutzt, ein Profil an und melde dich einmal an.
 2. Klicke auf der Startseite einmal auf **Meinen Apps vorstellen**. Accora legt eine kurze Anleitung in den `skills`-Ordnern ab, die Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity und Windsurf lesen, und aktiviert lokale Befehle.
-3. Schreibe dort in einem neuen Chat „Lass das Accora machen“. Die App überträgt Änderungen mit `accora edit` und reine Leseanfragen mit `accora run`. Beim ersten Befehl in einem neuen Ordner öffnet sich ein Fenster zur Freigabe. Die App muss Befehle auf deinem PC ausführen können: In Claude Desktop geht das im Tab „Code“, nicht in „Chat“ und „Cowork“.
+3. Schreibe dort in einem neuen Chat „Lass das Accora machen“. Die App überträgt Änderungen mit `accora edit` und reine Leseanfragen mit `accora run`. Beim ersten Befehl in einem neuen Ordner wählst du in einem Fenster die Konten für dieses Projekt und ihre Rechte; die App sieht nur diese. Die App muss Befehle auf deinem PC ausführen können: In Claude Desktop geht das im Tab „Code“, nicht in „Chat“ und „Cowork“.
 
 Eine Aufgabe läuft nur in dem Profil, das sie bekommen hat. Ist es beschäftigt oder sein Kontingent erschöpft, meldet Accora das und gibt die Arbeit nie an ein anderes Konto weiter. Dein Arbeitsprofil kannst du auf ein Arbeitsprojekt beschränken. Mehrere Profile können gleichzeitig an verschiedenen Dateien arbeiten.
 

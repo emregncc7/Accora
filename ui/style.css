@@ -166,3 +166,14 @@ dialog .quota{grid-template-columns:1fr 55px 72px}
   .item .quota{font-size:12px}.item .tiny{font-size:10px}
   #page{gap:14px}
 }
+.approve{display:flex;flex-direction:column;gap:14px;padding:20px 22px}
+.approve h1{font-size:21px}
+.approve header p{overflow-wrap:anywhere}
+.approve .panel{display:flex;flex-direction:column;gap:10px}
+.approve #accounts{flex:1;min-height:0;overflow-y:auto;gap:0;padding-block:12px}
+.approve #accounts .field{padding:7px 0;margin:0}
+.approve footer{display:flex;flex-direction:column;gap:12px}
+.approve footer .actions{justify-content:end}
+.level{display:flex;gap:11px;align-items:start;cursor:pointer}
+.level small{display:block}
+.level input{accent-color:var(--mint);width:17px;height:17px;margin:3px 0 0;flex:none}

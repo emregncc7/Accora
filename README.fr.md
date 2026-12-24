@@ -11,7 +11,7 @@ Gardez vos comptes d’IA professionnels et personnels séparés et utilisez-les
 
 1. Ajoutez un profil pour chaque IA que vous utilisez et connectez-vous une fois.
 2. Sur la page d’accueil, cliquez une fois sur **Présenter à mes applications**. Accora ajoute une courte notice aux dossiers `skills` que lisent Claude Code, Codex, GitHub Copilot, OpenCode, Antigravity et Windsurf, et active les commandes locales.
-3. Dans une nouvelle conversation de l’une d’elles, écrivez « Confie ça à Accora ». L’application transmet les modifications de fichiers via `accora edit` et les demandes en lecture seule via `accora run`. La première commande dans un nouveau dossier ouvre une fenêtre d’autorisation. L’application doit pouvoir exécuter des commandes sur votre PC : dans Claude Desktop, l’onglet Code convient, pas Chat ni Cowork.
+3. Dans une nouvelle conversation de l’une d’elles, écrivez « Confie ça à Accora ». L’application transmet les modifications de fichiers via `accora edit` et les demandes en lecture seule via `accora run`. La première commande dans un nouveau dossier ouvre une fenêtre où vous choisissez les comptes du projet et leurs droits ; l’application ne voit que ceux-là. L’application doit pouvoir exécuter des commandes sur votre PC : dans Claude Desktop, l’onglet Code convient, pas Chat ni Cowork.
 
 Une tâche s’exécute uniquement sur le profil qui l’a reçue. S’il est occupé ou à court de quota, Accora le signale et ne transmet jamais le travail à un autre compte. Vous pouvez limiter votre profil professionnel à un projet professionnel. Plusieurs profils peuvent travailler en parallèle sur des fichiers différents.
 

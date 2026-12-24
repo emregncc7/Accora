@@ -22,6 +22,8 @@ async fn request(action:String,data:Value) -> data::Result<Value> {
         .await.map_err(data::err)?
 }
 
+fn context()->tauri::Context<tauri::Wry> {tauri::generate_context!()}
+
 fn main() {
     let args:Vec<_>=std::env::args().skip(1).collect();
     if args.first().is_some_and(|s|s=="--project-reader") {
@@ -45,6 +47,6 @@ fn main() {
     unsafe { FreeConsole(); }
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![request])
-        .run(tauri::generate_context!())
+        .run(context())
         .expect("Accora başlatılamadı");
 }

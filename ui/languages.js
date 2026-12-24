@@ -2,6 +2,18 @@
 const languages = {tr:'Türkçe', en:'English', es:'Español', de:'Deutsch', fr:'Français'}
 const columns = {es:0, de:1, fr:2}
 const translations = {
+  "Which accounts may work in this project?": ["¿Qué cuentas pueden trabajar en este proyecto?","Welche Konten dürfen in diesem Projekt arbeiten?","Quels comptes peuvent travailler dans ce projet ?"],
+  "Accounts": ["Cuentas","Konten","Comptes"],
+  "Select all": ["Seleccionar todo","Alle auswählen","Tout sélectionner"],
+  "new files only": ["solo archivos nuevos","nur neue Dateien","nouveaux fichiers seulement"],
+  "What may they do?": ["¿Qué pueden hacer?","Was dürfen sie tun?","Que peuvent-ils faire ?"],
+  "Reads the files and answers questions.": ["Lee los archivos y responde preguntas.","Liest Dateien und beantwortet Fragen.","Lit les fichiers et répond aux questions."],
+  "Write files": ["Escribir archivos","Dateien schreiben","Écrire des fichiers"],
+  "Creates and edits files in this folder.": ["Crea y edita archivos en esta carpeta.","Erstellt und bearbeitet Dateien in diesem Ordner.","Crée et modifie des fichiers dans ce dossier."],
+  "Write files and run commands": ["Escribir archivos y ejecutar comandos","Dateien schreiben und Befehle ausführen","Écrire des fichiers et lancer des commandes"],
+  "Includes installing packages.": ["Incluye instalar paquetes.","Einschließlich Paketinstallation.","Installation de paquets comprise."],
+  "Accounts you leave out stay hidden in this project. You can change this later in the project’s permissions.": ["Las cuentas que no elijas no aparecen en este proyecto. Puedes cambiarlo después en los permisos del proyecto.","Nicht gewählte Konten bleiben in diesem Projekt verborgen. Später in den Projektrechten änderbar.","Les comptes non choisis restent masqués dans ce projet. Modifiable plus tard dans les autorisations du projet."],
+  "Approve": ["Aprobar","Freigeben","Autoriser"],
   "This measurement is over 15 minutes old. Refresh quotas for the current state.": ["Medición de hace más de 15 minutos. Actualiza las cuotas para ver el estado actual.","Messung älter als 15 Minuten. Kontingente für den aktuellen Stand aktualisieren.","Mesure de plus de 15 minutes. Actualisez les quotas pour l’état actuel."],
   "Turn it on once, then just say “have Accora do it” in Claude, Codex, Copilot, Antigravity, OpenCode or a similar app. Accora writes a short note into the skills folder these apps share and turns its commands on. It applies to new chats.": ["Actívalo una vez y luego di «que lo haga Accora» en Claude, Codex, Copilot, Antigravity, OpenCode o una aplicación similar. Accora escribe una nota breve en la carpeta de skills que comparten y activa sus comandos. Se aplica a los chats nuevos.","Einmal einschalten, dann in Claude, Codex, Copilot, Antigravity, OpenCode oder einer ähnlichen App einfach „lass das Accora machen“ sagen. Accora schreibt eine kurze Notiz in den gemeinsamen Skills-Ordner und schaltet seine Befehle ein. Gilt für neue Chats.","Activez-le une fois, puis dites « confie ça à Accora » dans Claude, Codex, Copilot, Antigravity, OpenCode ou une application similaire. Accora écrit une courte note dans leur dossier skills commun et active ses commandes. Valable pour les nouvelles discussions."],
   "Introduce to my apps": ["Presentar a mis aplicaciones","Meinen Apps vorstellen","Présenter à mes applications"],
